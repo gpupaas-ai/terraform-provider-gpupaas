@@ -3,6 +3,7 @@ package client
 import (
 	"context"
 	"fmt"
+	"sort"
 
 	gpupaas "github.com/gpupaas-ai/gpupaas-go"
 	apiv1 "github.com/gpupaas-ai/gpupaas-go/apis/v1alpha1"
@@ -34,6 +35,7 @@ func newFakeV1alpha1() *fakeV1alpha1 {
 		bmProfiles:       map[string]*apiv1.BmProfile{},
 		vmInstances:      map[string]*apiv1.VMInstance{},
 		vmProfiles:       map[string]*apiv1.VMProfile{},
+		vpcs:             map[string]*apiv1.Vpc{},
 		computeInstances: map[string]*apiv1.ComputeInstance{},
 	}
 }
@@ -51,6 +53,7 @@ type fakeV1alpha1 struct {
 	bmProfiles       map[string]*apiv1.BmProfile
 	vmInstances      map[string]*apiv1.VMInstance
 	vmProfiles       map[string]*apiv1.VMProfile
+	vpcs             map[string]*apiv1.Vpc // by name: VPCs belong to the organization
 	computeInstances map[string]*apiv1.ComputeInstance
 }
 
@@ -80,6 +83,9 @@ func (f *fakeV1alpha1) BmProfiles(project string) typed.BmProfileInterface {
 }
 func (f *fakeV1alpha1) VMInstances(project string) typed.VMInstanceInterface {
 	return &fakeVMInstances{f: f, project: project}
+}
+func (f *fakeV1alpha1) Vpcs(project string) typed.VpcInterface {
+	return &fakeVpcs{f: f, project: project}
 }
 func (f *fakeV1alpha1) VMProfiles(project string) typed.VMProfileInterface {
 	return &fakeVMProfiles{f: f, project: project}
@@ -764,5 +770,30 @@ func (p *fakeVMProfiles) List(_ context.Context, _ gpupaas.ListOptions) (*apiv1.
 			out.Items = append(out.Items, *x.DeepCopyObject().(*apiv1.VMProfile))
 		}
 	}
+	return out, nil
+}
+
+type fakeVpcs struct {
+	f       *fakeV1alpha1
+	project string
+}
+
+func (v *fakeVpcs) Get(_ context.Context, name string, _ gpupaas.GetOptions) (*apiv1.Vpc, error) {
+	if x, ok := v.f.vpcs[name]; ok {
+		out := x.DeepCopyObject().(*apiv1.Vpc)
+		out.Metadata.Project = v.project
+		return out, nil
+	}
+	return nil, notFound("vpc", name)
+}
+
+func (v *fakeVpcs) List(_ context.Context, _ gpupaas.ListOptions) (*apiv1.VpcList, error) {
+	out := &apiv1.VpcList{}
+	for _, x := range v.f.vpcs {
+		item := x.DeepCopyObject().(*apiv1.Vpc)
+		item.Metadata.Project = v.project
+		out.Items = append(out.Items, *item)
+	}
+	sort.Slice(out.Items, func(i, j int) bool { return out.Items[i].Metadata.Name < out.Items[j].Metadata.Name })
 	return out, nil
 }

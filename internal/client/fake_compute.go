@@ -89,3 +89,9 @@ func SeedVMProfile(cs clientset.Interface, project string, p apiv1.VMProfile) {
 	cp.Metadata.Project = project
 	f.vmProfiles[project+"/"+cp.Metadata.Name] = cp
 }
+
+// SeedVpc adds a VPC to a fake clientset, for tests. Every project sees it, as on a live controller.
+func SeedVpc(cs clientset.Interface, v apiv1.Vpc) {
+	f := cs.(*fakeClientset).v1
+	f.vpcs[v.Metadata.Name] = v.DeepCopyObject().(*apiv1.Vpc)
+}
