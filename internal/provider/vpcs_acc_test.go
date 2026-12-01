@@ -1,6 +1,7 @@
 package provider_test
 
 import (
+	"regexp"
 	"testing"
 
 	"github.com/gpupaas-ai/gpupaas-go/convert"
@@ -73,5 +74,64 @@ func TestAccVpcsDataSource_none(t *testing.T) {
 			Config: devConfig(srv.URL, `data "gpupaas_vpcs" "all" {}`),
 			Check:  resource.TestCheckResourceAttr("data.gpupaas_vpcs.all", "vpcs.#", "0"),
 		}},
+	})
+}
+
+// VPCs belong to a datacenter: the same name differs per datacenter, no datacenter means default-dc, a datacenter
+// without onboarded VPCs is an empty list and an unknown datacenter is an error.
+func TestAccVpcsDataSource_perDatacenter(t *testing.T) {
+	srv := newDevMock(t)
+	srv.SeedVpc("default", "192.168.29.0/24", convert.DevVpcSubnet{Name: "default", SubnetCIDR: "192.168.29.0/24", VlanID: "1004"})
+	srv.SeedVpcIn("lab-dc", "vpc-1", "192.168.10.0/24", convert.DevVpcSubnet{Name: "subnet-1", SubnetCIDR: "192.168.10.0/24", VlanID: "10", IPAMEnabled: true})
+	srv.SeedVpcIn("other-dc", "default", "10.10.0.0/16", convert.DevVpcSubnet{Name: "default", SubnetCIDR: "10.10.0.0/24", VlanID: "800"})
+	srv.AddDatacenter("new-dc")
+
+	const addr = "data.gpupaas_vpcs.d"
+	cfg := func(body string) string {
+		return devConfig(srv.URL, `data "gpupaas_vpcs" "d" {`+body+`}`)
+	}
+	resource.Test(t, resource.TestCase{
+		ProtoV6ProviderFactories: protoFactories(),
+		Steps: []resource.TestStep{
+			{
+				// no datacenter: the platform answers for default-dc
+				Config: cfg(``),
+				Check: resource.ComposeAggregateTestCheckFunc(
+					resource.TestCheckNoResourceAttr(addr, "datacenter"),
+					resource.TestCheckResourceAttr(addr, "vpcs.#", "1"),
+					resource.TestCheckResourceAttr(addr, "vpcs.0.name", "default"),
+					resource.TestCheckResourceAttr(addr, "vpcs.0.subnets.0.vlan_id", "1004"),
+				),
+			},
+			{
+				Config: cfg(`datacenter = "lab-dc"`),
+				Check: resource.ComposeAggregateTestCheckFunc(
+					resource.TestCheckResourceAttr(addr, "datacenter", "lab-dc"),
+					resource.TestCheckResourceAttr(addr, "id", "system-catalog/vpcs/lab-dc"),
+					resource.TestCheckResourceAttr(addr, "vpcs.#", "1"),
+					resource.TestCheckResourceAttr(addr, "vpcs.0.name", "vpc-1"),
+					resource.TestCheckResourceAttr(addr, "vpcs.0.cidr", "192.168.10.0/24"),
+					resource.TestCheckResourceAttr(addr, "vpcs.0.subnets.0.name", "subnet-1"),
+					resource.TestCheckResourceAttr(addr, "vpcs.0.subnets.0.ipam_enabled", "true"),
+				),
+			},
+			{
+				// the same name "default" holds other data in another datacenter
+				Config: cfg(`datacenter = "other-dc"`),
+				Check: resource.ComposeAggregateTestCheckFunc(
+					resource.TestCheckResourceAttr(addr, "vpcs.0.name", "default"),
+					resource.TestCheckResourceAttr(addr, "vpcs.0.cidr", "10.10.0.0/16"),
+					resource.TestCheckResourceAttr(addr, "vpcs.0.subnets.0.vlan_id", "800"),
+				),
+			},
+			{
+				Config: cfg(`datacenter = "new-dc"`),
+				Check:  resource.TestCheckResourceAttr(addr, "vpcs.#", "0"),
+			},
+			{
+				Config:      cfg(`datacenter = "no-such-dc"`),
+				ExpectError: regexp.MustCompile(`datacenter not found`),
+			},
+		},
 	})
 }

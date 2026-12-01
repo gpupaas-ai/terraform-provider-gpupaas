@@ -15,8 +15,8 @@ import (
 
 var _ datasource.DataSourceWithConfigure = (*vpcsDataSource)(nil)
 
-// defaultVpcProject is the project the list is asked in when none is given. VPCs belong to the
-// organization, so every project returns the same list.
+// defaultVpcProject is the project the list is asked in when none is given. The project only completes
+// the URL: the answer depends on the datacenter, not on the project.
 const defaultVpcProject = "system-catalog"
 
 // NewVpcsDataSource constructs the gpupaas_vpcs data source.
@@ -40,9 +40,10 @@ type vpcModel struct {
 }
 
 type vpcsModel struct {
-	ID      types.String `tfsdk:"id"`
-	Project types.String `tfsdk:"project"`
-	Vpcs    []vpcModel   `tfsdk:"vpcs"`
+	ID         types.String `tfsdk:"id"`
+	Project    types.String `tfsdk:"project"`
+	Datacenter types.String `tfsdk:"datacenter"`
+	Vpcs       []vpcModel   `tfsdk:"vpcs"`
 }
 
 func (d *vpcsDataSource) Metadata(_ context.Context, req datasource.MetadataRequest, resp *datasource.MetadataResponse) {
@@ -51,16 +52,22 @@ func (d *vpcsDataSource) Metadata(_ context.Context, req datasource.MetadataRequ
 
 func (d *vpcsDataSource) Schema(_ context.Context, _ datasource.SchemaRequest, resp *datasource.SchemaResponse) {
 	resp.Schema = dsschema.Schema{
-		MarkdownDescription: "The VPCs of the organization, each with its subnets. Use it to find the `vpc` and `subnet` names a virtual machine, " +
-			"bare-metal instance or Kubernetes pool takes. A subnet exists only inside its VPC (the same subnet name can appear in two VPCs), " +
-			"so pass the `vpc` and the `subnet` that belong together. VPCs and subnets are read-only: the platform creates them during tenant onboarding. " +
-			"The list belongs to the organization, so every project returns the same one. " +
+		MarkdownDescription: "The VPCs of a datacenter, each with its subnets. Use it to find the `vpc` and `subnet` names a virtual machine, " +
+			"bare-metal instance or Kubernetes pool takes. VPCs belong to a datacenter and the same VPC name can differ between datacenters, " +
+			"so set `datacenter` to the datacenter the machines will be placed in. **Without `datacenter` the platform answers for its default datacenter (`default-dc`)**, " +
+			"not for every datacenter, which can show VPCs that do not exist where you deploy. A datacenter without onboarded VPCs returns an empty list. " +
+			"A subnet exists only inside its VPC (the same subnet name can appear in two VPCs), so pass the `vpc` and the `subnet` that belong together. " +
+			"VPCs and subnets are read-only: the platform creates them during tenant onboarding. " +
 			"Call it with an organization API key: a partner-level key has no single organization and the platform answers with an error.",
 		Attributes: map[string]dsschema.Attribute{
 			"id": dsschema.StringAttribute{Computed: true},
 			"project": dsschema.StringAttribute{
 				Optional: true, Computed: true,
-				MarkdownDescription: "Project the list is asked in. It only completes the request URL: every project returns the same VPCs. Defaults to `" + defaultVpcProject + "`.",
+				MarkdownDescription: "Project the list is asked in. It only completes the request URL: the project does not change the answer. Defaults to `" + defaultVpcProject + "`.",
+			},
+			"datacenter": dsschema.StringAttribute{
+				Optional:            true,
+				MarkdownDescription: "Name of the datacenter whose VPCs to list (the datacenter name, not its ID). Unset means the platform's default datacenter, `default-dc`. An unknown name is an error.",
 			},
 			"vpcs": dsschema.ListNestedAttribute{
 				Computed:            true,
@@ -94,14 +101,16 @@ func (d *vpcsDataSource) Read(ctx context.Context, req datasource.ReadRequest, r
 	if d.pd == nil {
 		return
 	}
-	var project types.String
+	var project, datacenter types.String
 	resp.Diagnostics.Append(req.Config.GetAttribute(ctx, path.Root("project"), &project)...)
+	resp.Diagnostics.Append(req.Config.GetAttribute(ctx, path.Root("datacenter"), &datacenter)...)
 	if resp.Diagnostics.HasError() {
 		return
 	}
 	p := stringOr(project, defaultVpcProject)
 	api := d.pd.Clientset.V1alpha1().Vpcs(p)
 	items, err := listAll(func(opts gpupaas.ListOptions) ([]apiv1.Vpc, string, error) {
+		opts.Datacenter = datacenter.ValueString()
 		l, err := api.List(ctx, opts)
 		if err != nil {
 			return nil, "", err
@@ -112,7 +121,11 @@ func (d *vpcsDataSource) Read(ctx context.Context, req datasource.ReadRequest, r
 		handleAPIError(&resp.Diagnostics, err, "Read VPCs", nil)
 		return
 	}
-	m := vpcsModel{ID: types.StringValue(p + "/vpcs"), Project: types.StringValue(p), Vpcs: []vpcModel{}}
+	id := p + "/vpcs"
+	if !datacenter.IsNull() && datacenter.ValueString() != "" {
+		id += "/" + datacenter.ValueString()
+	}
+	m := vpcsModel{ID: types.StringValue(id), Project: types.StringValue(p), Datacenter: datacenter, Vpcs: []vpcModel{}}
 	for _, v := range items {
 		vm := vpcModel{Name: types.StringValue(v.Metadata.Name), CIDR: nullableString(v.Spec.CIDR), Subnets: []vpcSubnetModel{}}
 		for _, s := range v.Spec.Subnets {

@@ -35,7 +35,7 @@ func newFakeV1alpha1() *fakeV1alpha1 {
 		bmProfiles:       map[string]*apiv1.BmProfile{},
 		vmInstances:      map[string]*apiv1.VMInstance{},
 		vmProfiles:       map[string]*apiv1.VMProfile{},
-		vpcs:             map[string]*apiv1.Vpc{},
+		vpcs:             map[string]map[string]*apiv1.Vpc{},
 		computeInstances: map[string]*apiv1.ComputeInstance{},
 	}
 }
@@ -53,7 +53,7 @@ type fakeV1alpha1 struct {
 	bmProfiles       map[string]*apiv1.BmProfile
 	vmInstances      map[string]*apiv1.VMInstance
 	vmProfiles       map[string]*apiv1.VMProfile
-	vpcs             map[string]*apiv1.Vpc // by name: VPCs belong to the organization
+	vpcs             map[string]map[string]*apiv1.Vpc // datacenter -> name: VPCs belong to a datacenter
 	computeInstances map[string]*apiv1.ComputeInstance
 }
 
@@ -773,13 +773,32 @@ func (p *fakeVMProfiles) List(_ context.Context, _ gpupaas.ListOptions) (*apiv1.
 	return out, nil
 }
 
+const fakeDefaultDatacenter = "default-dc"
+
 type fakeVpcs struct {
 	f       *fakeV1alpha1
 	project string
 }
 
-func (v *fakeVpcs) Get(_ context.Context, name string, _ gpupaas.GetOptions) (*apiv1.Vpc, error) {
-	if x, ok := v.f.vpcs[name]; ok {
+// datacenterVpcs returns the VPCs of the named datacenter, "default-dc" when none is named, as a live controller does.
+func (v *fakeVpcs) datacenterVpcs(datacenter string) (map[string]*apiv1.Vpc, error) {
+	if datacenter == "" {
+		datacenter = fakeDefaultDatacenter
+	}
+	if datacenter != fakeDefaultDatacenter {
+		if _, known := v.f.vpcs[datacenter]; !known {
+			return nil, &gpupaas.APIError{StatusCode: 400, Message: "unable to list vpcs: datacenter not found"}
+		}
+	}
+	return v.f.vpcs[datacenter], nil
+}
+
+func (v *fakeVpcs) Get(_ context.Context, name string, opts gpupaas.GetOptions) (*apiv1.Vpc, error) {
+	set, err := v.datacenterVpcs(opts.Datacenter)
+	if err != nil {
+		return nil, err
+	}
+	if x, ok := set[name]; ok {
 		out := x.DeepCopyObject().(*apiv1.Vpc)
 		out.Metadata.Project = v.project
 		return out, nil
@@ -787,9 +806,13 @@ func (v *fakeVpcs) Get(_ context.Context, name string, _ gpupaas.GetOptions) (*a
 	return nil, notFound("vpc", name)
 }
 
-func (v *fakeVpcs) List(_ context.Context, _ gpupaas.ListOptions) (*apiv1.VpcList, error) {
+func (v *fakeVpcs) List(_ context.Context, opts gpupaas.ListOptions) (*apiv1.VpcList, error) {
+	set, err := v.datacenterVpcs(opts.Datacenter)
+	if err != nil {
+		return nil, err
+	}
 	out := &apiv1.VpcList{}
-	for _, x := range v.f.vpcs {
+	for _, x := range set {
 		item := x.DeepCopyObject().(*apiv1.Vpc)
 		item.Metadata.Project = v.project
 		out.Items = append(out.Items, *item)

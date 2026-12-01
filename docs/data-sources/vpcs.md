@@ -3,22 +3,26 @@
 page_title: "gpupaas_vpcs Data Source - gpupaas"
 subcategory: ""
 description: |-
-  The VPCs of the organization, each with its subnets. Use it to find the vpc and subnet names a virtual machine, bare-metal instance or Kubernetes pool takes. A subnet exists only inside its VPC (the same subnet name can appear in two VPCs), so pass the vpc and the subnet that belong together. VPCs and subnets are read-only: the platform creates them during tenant onboarding. The list belongs to the organization, so every project returns the same one. Call it with an organization API key: a partner-level key has no single organization and the platform answers with an error.
+  The VPCs of a datacenter, each with its subnets. Use it to find the vpc and subnet names a virtual machine, bare-metal instance or Kubernetes pool takes. VPCs belong to a datacenter and the same VPC name can differ between datacenters, so set datacenter to the datacenter the machines will be placed in. Without datacenter the platform answers for its default datacenter (default-dc), not for every datacenter, which can show VPCs that do not exist where you deploy. A datacenter without onboarded VPCs returns an empty list. A subnet exists only inside its VPC (the same subnet name can appear in two VPCs), so pass the vpc and the subnet that belong together. VPCs and subnets are read-only: the platform creates them during tenant onboarding. Call it with an organization API key: a partner-level key has no single organization and the platform answers with an error.
 ---
 
 # gpupaas_vpcs (Data Source)
 
-The VPCs of the organization, each with its subnets. Use it to find the `vpc` and `subnet` names a virtual machine, bare-metal instance or Kubernetes pool takes. A subnet exists only inside its VPC (the same subnet name can appear in two VPCs), so pass the `vpc` and the `subnet` that belong together. VPCs and subnets are read-only: the platform creates them during tenant onboarding. The list belongs to the organization, so every project returns the same one. Call it with an organization API key: a partner-level key has no single organization and the platform answers with an error.
+The VPCs of a datacenter, each with its subnets. Use it to find the `vpc` and `subnet` names a virtual machine, bare-metal instance or Kubernetes pool takes. VPCs belong to a datacenter and the same VPC name can differ between datacenters, so set `datacenter` to the datacenter the machines will be placed in. **Without `datacenter` the platform answers for its default datacenter (`default-dc`)**, not for every datacenter, which can show VPCs that do not exist where you deploy. A datacenter without onboarded VPCs returns an empty list. A subnet exists only inside its VPC (the same subnet name can appear in two VPCs), so pass the `vpc` and the `subnet` that belong together. VPCs and subnets are read-only: the platform creates them during tenant onboarding. Call it with an organization API key: a partner-level key has no single organization and the platform answers with an error.
 
 ## Example Usage
 
 ```terraform
-# The VPCs of the organization and the subnets inside them. The list is the same from every project.
-data "gpupaas_vpcs" "all" {}
+# The VPCs of one datacenter and the subnets inside them. VPCs belong to a datacenter and the same name can
+# differ between datacenters, so name the datacenter the machines will run in. Without it the platform answers
+# for its default datacenter (default-dc).
+data "gpupaas_vpcs" "lab" {
+  datacenter = "my-datacenter"
+}
 
 # A subnet belongs to one VPC, so a pool names both: pick the VPC, then a subnet of that same VPC.
 locals {
-  vpc    = data.gpupaas_vpcs.all.vpcs[0]
+  vpc    = data.gpupaas_vpcs.lab.vpcs[0]
   subnet = local.vpc.subnets[0]
 }
 
@@ -36,7 +40,8 @@ output "network" {
 
 ### Optional
 
-- `project` (String) Project the list is asked in. It only completes the request URL: every project returns the same VPCs. Defaults to `system-catalog`.
+- `datacenter` (String) Name of the datacenter whose VPCs to list (the datacenter name, not its ID). Unset means the platform's default datacenter, `default-dc`. An unknown name is an error.
+- `project` (String) Project the list is asked in. It only completes the request URL: the project does not change the answer. Defaults to `system-catalog`.
 
 ### Read-Only
 

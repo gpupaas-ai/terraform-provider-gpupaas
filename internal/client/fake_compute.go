@@ -90,8 +90,15 @@ func SeedVMProfile(cs clientset.Interface, project string, p apiv1.VMProfile) {
 	f.vmProfiles[project+"/"+cp.Metadata.Name] = cp
 }
 
-// SeedVpc adds a VPC to a fake clientset, for tests. Every project sees it, as on a live controller.
-func SeedVpc(cs clientset.Interface, v apiv1.Vpc) {
+// SeedVpc adds a VPC of a datacenter to a fake clientset, for tests ("" means default-dc, the datacenter a
+// call without a datacenter answers for). Every project sees it, as on a live controller.
+func SeedVpc(cs clientset.Interface, datacenter string, v apiv1.Vpc) {
 	f := cs.(*fakeClientset).v1
-	f.vpcs[v.Metadata.Name] = v.DeepCopyObject().(*apiv1.Vpc)
+	if datacenter == "" {
+		datacenter = fakeDefaultDatacenter
+	}
+	if f.vpcs[datacenter] == nil {
+		f.vpcs[datacenter] = map[string]*apiv1.Vpc{}
+	}
+	f.vpcs[datacenter][v.Metadata.Name] = v.DeepCopyObject().(*apiv1.Vpc)
 }
