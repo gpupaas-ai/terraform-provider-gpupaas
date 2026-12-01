@@ -44,6 +44,7 @@ func (r *mksClusterResource) ModifyPlan(ctx context.Context, req resource.Modify
 	if req.Plan.Raw.IsNull() || r.pd == nil {
 		return
 	}
+	keepStableOnUpdate(ctx, req, resp, clusterStableStatus...)
 	keepPoolVersions(ctx, req, resp)
 	var plan mksResourceModel
 	resp.Diagnostics.Append(decodePlanKeepingUnknowns(ctx, req.Plan, &plan)...)
