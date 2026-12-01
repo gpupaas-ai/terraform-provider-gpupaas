@@ -201,6 +201,7 @@ Read-Only:
 - `assign_public_ip` (Boolean)
 - `boot_disk_size_gb` (Number)
 - `datacenter` (String)
+- `kubernetes_version` (String) Kubernetes version of the pool's nodes. Null on a controller that keeps one version per cluster.
 - `labels` (Map of String)
 - `max_nodes` (Number)
 - `min_nodes` (Number)

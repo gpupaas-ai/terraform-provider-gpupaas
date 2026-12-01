@@ -56,23 +56,25 @@ type mksControlPlaneModel struct {
 }
 
 type mksWorkerPoolModel struct {
-	Name           types.String         `tfsdk:"name"`
-	Datacenter     types.String         `tfsdk:"datacenter"`
-	OSImage        types.String         `tfsdk:"os_image"`
-	SKUName        types.String         `tfsdk:"sku_name"`
-	SKUType        types.String         `tfsdk:"sku_type"`
-	SSHKey         types.String         `tfsdk:"ssh_key"`
-	NodeCount      types.Int64          `tfsdk:"node_count"`
-	ScalingMode    types.String         `tfsdk:"scaling_mode"`
-	MinNodes       types.Int64          `tfsdk:"min_nodes"`
-	MaxNodes       types.Int64          `tfsdk:"max_nodes"`
-	Network        *mksPoolNetworkModel `tfsdk:"network"`
-	BootDiskSizeGB types.Int64          `tfsdk:"boot_disk_size_gb"`
-	AssignPublicIP types.Bool           `tfsdk:"assign_public_ip"`
-	UserPassword   types.String         `tfsdk:"user_password"`
-	Labels         types.Map            `tfsdk:"labels"`
-	Annotations    types.Map            `tfsdk:"annotations"`
-	Taints         []mksTaintModel      `tfsdk:"taints"`
+	Name        types.String `tfsdk:"name"`
+	Datacenter  types.String `tfsdk:"datacenter"`
+	OSImage     types.String `tfsdk:"os_image"`
+	SKUName     types.String `tfsdk:"sku_name"`
+	SKUType     types.String `tfsdk:"sku_type"`
+	SSHKey      types.String `tfsdk:"ssh_key"`
+	NodeCount   types.Int64  `tfsdk:"node_count"`
+	ScalingMode types.String `tfsdk:"scaling_mode"`
+	MinNodes    types.Int64  `tfsdk:"min_nodes"`
+	MaxNodes    types.Int64  `tfsdk:"max_nodes"`
+	// KubernetesVersion is the version of the pool's nodes. Left out, the pool stays where it is.
+	KubernetesVersion types.String         `tfsdk:"kubernetes_version"`
+	Network           *mksPoolNetworkModel `tfsdk:"network"`
+	BootDiskSizeGB    types.Int64          `tfsdk:"boot_disk_size_gb"`
+	AssignPublicIP    types.Bool           `tfsdk:"assign_public_ip"`
+	UserPassword      types.String         `tfsdk:"user_password"`
+	Labels            types.Map            `tfsdk:"labels"`
+	Annotations       types.Map            `tfsdk:"annotations"`
+	Taints            []mksTaintModel      `tfsdk:"taints"`
 }
 
 type mksSpecModel struct {
@@ -338,11 +340,13 @@ func keepIfServerEmpty(configured types.String, server string) types.String {
 // mksGroupInput is what the user configured for a control plane or a worker pool, in one shape for both.
 type mksGroupInput struct {
 	Name, Datacenter, OSImage, SKUName, SKUType, SSHKey, ScalingMode, UserPassword types.String
-	NodeCount, MinNodes, MaxNodes, BootDiskSizeGB                                  types.Int64
-	AssignPublicIP                                                                 types.Bool
-	Network                                                                        *mksPoolNetworkModel
-	Labels, Annotations                                                            types.Map
-	Taints                                                                         []mksTaintModel
+	// KubernetesVersion is set for a worker pool only (the control plane's version is the cluster's).
+	KubernetesVersion                             types.String
+	NodeCount, MinNodes, MaxNodes, BootDiskSizeGB types.Int64
+	AssignPublicIP                                types.Bool
+	Network                                       *mksPoolNetworkModel
+	Labels, Annotations                           types.Map
+	Taints                                        []mksTaintModel
 }
 
 func (m mksControlPlaneModel) input() mksGroupInput {
@@ -359,6 +363,7 @@ func (m mksWorkerPoolModel) input() mksGroupInput {
 		Name: m.Name, Datacenter: m.Datacenter, OSImage: m.OSImage, SKUName: m.SKUName, SKUType: m.SKUType, SSHKey: m.SSHKey,
 		ScalingMode: m.ScalingMode, UserPassword: m.UserPassword, NodeCount: m.NodeCount, MinNodes: m.MinNodes, MaxNodes: m.MaxNodes,
 		BootDiskSizeGB: m.BootDiskSizeGB, AssignPublicIP: m.AssignPublicIP, Network: m.Network, Labels: m.Labels, Annotations: m.Annotations, Taints: m.Taints,
+		KubernetesVersion: m.KubernetesVersion,
 	}
 }
 
@@ -396,6 +401,12 @@ func overlayNodeGroup(base apiv1.MKSNodeGroup, in mksGroupInput, before *mksGrou
 	assign(&g.SKUName, in.SKUName)
 	assign(&g.SKUType, in.SKUType)
 	assign(&g.SSHKey, in.SSHKey)
+	// A pool keeps the version the platform holds unless the user names another: an unchanged pool is sent back as
+	// it was read, so raising the cluster's version never moves it. (A pool new to the platform has none: the
+	// platform creates it at the control plane's version.)
+	if set(in.KubernetesVersion) && !sameK8sVersion(in.KubernetesVersion.ValueString(), g.KubernetesVersion) {
+		g.KubernetesVersion = in.KubernetesVersion.ValueString()
+	}
 
 	sc := apiv1.MKSScaling{}
 	if g.Scaling != nil {
@@ -865,23 +876,24 @@ func mksClusterModelFromServer(base mksResourceModel, srv *apiv1.MKSCluster, nod
 		}
 		prior := priorPools[name]
 		pool := mksWorkerPoolModel{
-			Name:           types.StringValue(name),
-			Datacenter:     keepOrDrift(prior.Datacenter, sp.Datacenter, importing),
-			OSImage:        keepOrDrift(prior.OSImage, sp.OSImage, importing),
-			SKUName:        keepOrDrift(prior.SKUName, sp.SKUName, importing),
-			SKUType:        keepOrDrift(prior.SKUType, sp.SKUType, importing),
-			SSHKey:         keepOrDrift(prior.SSHKey, sp.SSHKey, importing),
-			NodeCount:      types.Int64Value(scalingCount(&sp)),
-			ScalingMode:    scalingMode(&sp, prior.ScalingMode),
-			MinNodes:       types.Int64Null(),
-			MaxNodes:       types.Int64Null(),
-			Network:        keepOrDriftNetwork(prior.Network, sp.Network, importing),
-			BootDiskSizeGB: keepOrDriftInt(prior.BootDiskSizeGB, int64(sp.BootDiskSizeGb), importing),
-			AssignPublicIP: keepOrDriftBool(prior.AssignPublicIP, sp.AssignPublicIP, importing),
-			UserPassword:   keptPassword(prior.UserPassword, importing),
-			Labels:         keepOrDriftLabels(prior.Labels, sp.Labels, importing),
-			Annotations:    keepOrDriftLabels(prior.Annotations, sp.Annotations, importing),
-			Taints:         keepOrDriftTaints(prior.Taints, sp.Taints, importing),
+			Name:              types.StringValue(name),
+			Datacenter:        keepOrDrift(prior.Datacenter, sp.Datacenter, importing),
+			OSImage:           keepOrDrift(prior.OSImage, sp.OSImage, importing),
+			SKUName:           keepOrDrift(prior.SKUName, sp.SKUName, importing),
+			SKUType:           keepOrDrift(prior.SKUType, sp.SKUType, importing),
+			SSHKey:            keepOrDrift(prior.SSHKey, sp.SSHKey, importing),
+			KubernetesVersion: keepPoolVersion(prior.KubernetesVersion, sp.KubernetesVersion),
+			NodeCount:         types.Int64Value(scalingCount(&sp)),
+			ScalingMode:       scalingMode(&sp, prior.ScalingMode),
+			MinNodes:          types.Int64Null(),
+			MaxNodes:          types.Int64Null(),
+			Network:           keepOrDriftNetwork(prior.Network, sp.Network, importing),
+			BootDiskSizeGB:    keepOrDriftInt(prior.BootDiskSizeGB, int64(sp.BootDiskSizeGb), importing),
+			AssignPublicIP:    keepOrDriftBool(prior.AssignPublicIP, sp.AssignPublicIP, importing),
+			UserPassword:      keptPassword(prior.UserPassword, importing),
+			Labels:            keepOrDriftLabels(prior.Labels, sp.Labels, importing),
+			Annotations:       keepOrDriftLabels(prior.Annotations, sp.Annotations, importing),
+			Taints:            keepOrDriftTaints(prior.Taints, sp.Taints, importing),
 		}
 		if sc := sp.Scaling; sc != nil && isAutomatic(sc.Mode) {
 			pool.MinNodes, pool.MaxNodes = types.Int64Value(int64(sc.Min)), types.Int64Value(int64(sc.Max))
