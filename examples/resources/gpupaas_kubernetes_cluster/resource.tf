@@ -63,12 +63,9 @@ resource "gpupaas_kubernetes_cluster" "demo" {
     # Tags are edited in place, without redeploying the cluster; tags set elsewhere are left alone.
     tags = { team = "platform" }
 
-    # Optional cloud-init for every node of the cluster (one value for the whole cluster, sensitive):
-    # extra_cloud_init = <<-EOT
-    #   #cloud-config
-    #   runcmd:
-    #     - echo "node bootstrapped"
-    # EOT
+    # Optional user data for every node of the cluster (one value for the whole cluster, sensitive). The API takes it
+    # base64-encoded and the provider sends it as written, so encode it here:
+    # extra_cloud_init = base64encode(file("init.sh"))
   }
 
   # After a failed day-2 operation the plan can say "No changes", because the platform keeps the requested
