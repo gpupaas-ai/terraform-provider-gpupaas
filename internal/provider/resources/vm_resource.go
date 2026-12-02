@@ -314,6 +314,7 @@ func vmGone(maxStale int) func(*apiv1.VMInstance) (bool, error) {
 
 func (r *vmResource) Create(ctx context.Context, req resource.CreateRequest, resp *resource.CreateResponse) {
 	defer func() { resp.Diagnostics.Append(recordMetadataUserSet(ctx, req.Config, resp.Private)...) }()
+	defer func() { resp.Diagnostics.Append(keepPlannedNullMetadata(ctx, req.Plan, &resp.State)...) }()
 	if r.pd == nil {
 		resp.Diagnostics.AddError("Provider not configured", "Provider data is nil; check provider configuration.")
 		return
