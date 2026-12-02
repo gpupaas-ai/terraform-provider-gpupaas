@@ -69,6 +69,7 @@ func (r *vmResource) ModifyPlan(ctx context.Context, req resource.ModifyPlanRequ
 	if req.Plan.Raw.IsNull() || r.pd == nil {
 		return
 	}
+	planRetryOfFailed(ctx, req, resp, "virtual machine", apiv1.VMPhaseFailed)
 	keepStableOnUpdate(ctx, req, resp, vmStableStatus...)
 	keepPublicIPWhenUnchanged(ctx, req, resp)
 	clearRemovedMetadata(ctx, req, resp)
