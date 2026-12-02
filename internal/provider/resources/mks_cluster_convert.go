@@ -310,6 +310,7 @@ func buildMKSClusterAfter(plan mksResourceModel, current *apiv1.MKSCluster, prio
 	// value nobody set through Terraform (the console, for example) is left as the platform holds it.
 	switch {
 	case set(p.ExtraCloudInit):
+		// The API takes the value base64-encoded and so does this attribute: it is sent as it is (the schema validates it).
 		spec.ExtraCloudInit = p.ExtraCloudInit.ValueString()
 	case priorState != nil && set(priorState.Spec.ExtraCloudInit):
 		spec.ExtraCloudInit = ""
