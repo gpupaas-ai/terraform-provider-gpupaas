@@ -68,7 +68,8 @@ func (r *bareMetalResource) ModifyPlan(ctx context.Context, req resource.ModifyP
 	if req.Plan.Raw.IsNull() || r.pd == nil {
 		return
 	}
-	keepStableOnUpdate(ctx, req, resp)
+	keepStableOnUpdate(ctx, req, resp, bmStableStatus...)
+	keepPublicIPWhenUnchanged(ctx, req, resp)
 	clearRemovedMetadata(ctx, req, resp)
 	var plan bareMetalResourceModel
 	resp.Diagnostics.Append(decodePlan(ctx, req.Plan, &plan)...)

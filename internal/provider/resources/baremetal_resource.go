@@ -406,6 +406,9 @@ func (r *bareMetalResource) Read(ctx context.Context, req resource.ReadRequest, 
 func (r *bareMetalResource) Update(ctx context.Context, req resource.UpdateRequest, resp *resource.UpdateResponse) {
 	defer func() { resp.Diagnostics.Append(recordMetadataUserSet(ctx, req.Config, resp.Private)...) }()
 	defer func() { resp.Diagnostics.Append(keepPlannedNullMetadata(ctx, req.Plan, &resp.State)...) }()
+	defer func() {
+		resp.Diagnostics.Append(keepPlannedStatus(ctx, req.Plan, &resp.State, append(append([]string{}, bmStableStatus...), "public_ip")...)...)
+	}()
 	if r.pd == nil {
 		return
 	}
