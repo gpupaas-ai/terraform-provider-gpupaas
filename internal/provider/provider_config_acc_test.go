@@ -13,7 +13,7 @@ import (
 
 // withRequestTimeout adds request_timeout to the provider block of a rendered configuration.
 func withRequestTimeout(cfg, value string) string {
-	return strings.Replace(cfg, `token    = "test"`, "token    = \"test\"\n  request_timeout = "+value, 1)
+	return strings.Replace(cfg, `api_key  = "test"`, "api_key  = \"test\"\n  request_timeout = "+value, 1)
 }
 
 func TestAccProvider_requestTimeout(t *testing.T) {

@@ -15,23 +15,22 @@ import (
 // Models for gpupaas_virtual_machine (first-class virtual machine, dev.envmgmt.io/v1).
 
 type vmSpecModel struct {
-	Type           types.String  `tfsdk:"type"`
-	Preset         types.String  `tfsdk:"preset"`
-	CPUCount       types.String  `tfsdk:"cpu_count"`
-	Memory         types.String  `tfsdk:"memory"`
-	GPUCount       types.String  `tfsdk:"gpu_count"`
-	Image          types.String  `tfsdk:"image"`
-	SSHKey         types.String  `tfsdk:"ssh_key"`
-	GuestPassword  types.String  `tfsdk:"guest_password"`
-	Datacenter     types.String  `tfsdk:"datacenter"`
-	VPC            types.String  `tfsdk:"vpc"`
-	Subnet         types.String  `tfsdk:"subnet"`
-	SecurityGroup  types.String  `tfsdk:"security_group"`
-	AssignPublicIP types.Bool    `tfsdk:"assign_public_ip"`
-	SharedStorage  types.String  `tfsdk:"shared_storage"`
-	UserData       types.String  `tfsdk:"user_data"`
-	BootDiskSize   types.Int64   `tfsdk:"boot_disk_size"`
-	Sharing        *SharingModel `tfsdk:"sharing"`
+	Type           types.String `tfsdk:"type"`
+	Preset         types.String `tfsdk:"preset"`
+	CPUCount       types.String `tfsdk:"cpu_count"`
+	Memory         types.String `tfsdk:"memory"`
+	GPUCount       types.String `tfsdk:"gpu_count"`
+	Image          types.String `tfsdk:"image"`
+	SSHKey         types.String `tfsdk:"ssh_key"`
+	GuestPassword  types.String `tfsdk:"guest_password"`
+	Datacenter     types.String `tfsdk:"datacenter"`
+	VPC            types.String `tfsdk:"vpc"`
+	Subnet         types.String `tfsdk:"subnet"`
+	SecurityGroup  types.String `tfsdk:"security_group"`
+	AssignPublicIP types.Bool   `tfsdk:"assign_public_ip"`
+	SharedStorage  types.String `tfsdk:"shared_storage"`
+	UserData       types.String `tfsdk:"user_data"`
+	BootDiskSize   types.Int64  `tfsdk:"boot_disk_size"`
 
 	GPUModel  types.String `tfsdk:"gpu_model"`
 	GPUVendor types.String `tfsdk:"gpu_vendor"`
@@ -205,16 +204,10 @@ func buildVM(ctx context.Context, plan vmResourceModel, prior *vmSpecModel, curr
 	if !p.BootDiskSize.IsNull() && !p.BootDiskSize.IsUnknown() {
 		spec.BootDiskSize = int32(p.BootDiskSize.ValueInt64())
 	}
-	switch {
-	case sharingConfigured(p.Sharing):
-		spec.Sharing = sharingToSDK(ctx, p.Sharing, diags)
-	case current != nil && isDefaultSharing(current.Spec.Sharing):
-		// Nothing configured and the platform holds its default: send it back as it is.
-	case current == nil:
-		// The Developer Hub always sends a sharing block; "None" keeps the VM private.
+	// Instances are not shared (the platform has no sharing for them): a new one is private, as the Developer Hub sends
+	// it ("None"), and an existing one keeps what the platform holds.
+	if current == nil {
 		spec.Sharing = &apiv1.DevSharingSpec{ShareMode: "None"}
-	default:
-		spec.Sharing = nil
 	}
 	obj.Spec = spec
 	return obj
@@ -277,11 +270,6 @@ func vmModelFromServer(ctx context.Context, base vmResourceModel, srv *apiv1.VMI
 	// spec.preset is a Terraform-side shortcut: it is kept as configured, and it is null after an import.
 	if importing {
 		spec.Preset = types.StringNull()
-	}
-
-	spec.Sharing = nil
-	if s.Sharing != nil && !(isDefaultSharing(s.Sharing) && !sharingConfigured(base.Spec.Sharing)) {
-		spec.Sharing = sharingFromSDK(ctx, s.Sharing, base.Spec.Sharing, diags)
 	}
 
 	spec.GPUModel = nullableString(s.GPUModel)

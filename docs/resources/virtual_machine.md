@@ -191,7 +191,6 @@ Optional:
 - `preset` (String) Name of one of the SKU's size presets, such as `Small`. Terraform looks the preset up in the SKU and sets `cpu_count`, `memory` (and `gpu_count`) from it. Set this or `cpu_count` and `memory`, not both.
 - `security_group` (String) Name of an existing security group of the workspace (one). Day-2: change it, or remove the attribute to detach the group, on a running VM (the console's Security Group edit); the VM is updated in place, not replaced.
 - `shared_storage` (String) Name of a shared filesystem storage to mount.
-- `sharing` (Attributes) Resource sharing across workspaces or projects. (see [below for nested schema](#nestedatt--spec--sharing))
 - `ssh_key` (String) Name of an existing SSH key in the VM's workspace to install. Set this, `guest_password`, or both.
 - `subnet` (String) Subnet of the VPC. Defaults to the platform's choice.
 - `user_data` (String, Sensitive) Cloud-init script as plain text. Kept as configured: the API's stored form is not compared. Marked sensitive because scripts often carry secrets, so it is hidden in plans and CLI output; it is still stored in the Terraform state, so protect the state.
@@ -202,31 +201,6 @@ Read-Only:
 - `gpu_model` (String) GPU model, inherited from the SKU.
 - `gpu_vendor` (String) GPU vendor, inherited from the SKU.
 - `vm_id` (String) Identifier of the VM in the platform's inventory, set once it is provisioned.
-
-<a id="nestedatt--spec--sharing"></a>
-### Nested Schema for `spec.sharing`
-
-Required:
-
-- `share_mode` (String) Sharing mode (e.g. `ALL_WORKSPACES`, `SPECIFIC_WORKSPACES`, `SPECIFIC_PROJECTS`).
-
-Optional:
-
-- `projects` (Attributes List) Project sharing entries when `share_mode = SPECIFIC_PROJECTS`. (see [below for nested schema](#nestedatt--spec--sharing--projects))
-- `workspaces` (List of String) Workspaces shared with when `share_mode = SPECIFIC_WORKSPACES`.
-
-<a id="nestedatt--spec--sharing--projects"></a>
-### Nested Schema for `spec.sharing.projects`
-
-Required:
-
-- `name` (String)
-
-Optional:
-
-- `workspaces` (List of String)
-
-
 
 
 <a id="nestedatt--timeouts"></a>

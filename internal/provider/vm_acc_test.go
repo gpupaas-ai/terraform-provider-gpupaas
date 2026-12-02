@@ -195,8 +195,6 @@ func TestAccVM_lifecycle(t *testing.T) {
 					resource.TestCheckResourceAttr(vmAddr, "spec.memory", "3"),
 					resource.TestCheckResourceAttr(vmAddr, "spec.datacenter", "dc1"),
 					resource.TestCheckResourceAttr(vmAddr, "spec.assign_public_ip", "false"),
-					// The platform's default sharing is not shown as a change.
-					resource.TestCheckNoResourceAttr(vmAddr, "spec.sharing.share_mode"),
 					checkVM(srv, func(v *apiv1.VMInstance) error {
 						if v.Spec.Type != "vm-small" || v.Spec.CPUCount != "3" || v.Spec.Memory != "3" || v.Spec.Image != "ubuntu-22" || v.Spec.SSHKey != "mine" || v.Spec.Datacenter != "dc1" {
 							return fmt.Errorf("spec = %+v", v.Spec)
