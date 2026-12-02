@@ -1,5 +1,5 @@
-# A security group in a workspace: the rules say which traffic may reach the instances that use it. The platform
-# has no update for a group: other rules replace it, so detach it from instances first.
+# A security group in a workspace: the rules say which traffic may reach the instances that use it.
+# Changing the rules updates the group in place, also while instances use it.
 resource "gpupaas_security_group" "web" {
   metadata = {
     name      = "web"

@@ -55,7 +55,7 @@ func (r *sshKeyResource) Schema(_ context.Context, _ resource.SchemaRequest, res
 	sharing.PlanModifiers = []planmodifier.Object{objectplanmodifier.RequiresReplace()}
 	resp.Schema = schema.Schema{
 		MarkdownDescription: "An SSH public key (`dev.envmgmt.io/v1` `SshKey`), at project or workspace scope. Instances (VMs, bare metal, clusters) name a key of their workspace to install it. " +
-			"The platform has no update for a key: changing any argument deletes the key and creates it again.",
+			"Changing the public key updates the key in place, also while instances use it. Changing the name, project, workspace or sharing replaces it.",
 		Attributes: map[string]schema.Attribute{
 			"id": schema.StringAttribute{
 				Computed:            true,
@@ -68,8 +68,7 @@ func (r *sshKeyResource) Schema(_ context.Context, _ resource.SchemaRequest, res
 				Attributes: map[string]schema.Attribute{
 					"public_key": schema.StringAttribute{
 						Required:            true,
-						MarkdownDescription: "The OpenSSH public key, for example the contents of `id_ed25519.pub`. Changing it replaces the key.",
-						PlanModifiers:       []planmodifier.String{stringplanmodifier.RequiresReplace()},
+						MarkdownDescription: "The OpenSSH public key, for example the contents of `id_ed25519.pub`. Changing it updates the key in place.",
 					},
 					"sharing": sharing,
 				},
@@ -141,9 +140,33 @@ func (r *sshKeyResource) Read(ctx context.Context, req resource.ReadRequest, res
 	resp.Diagnostics.Append(resp.State.Set(ctx, sshKeyModelFromServer(ctx, state, out, &resp.Diagnostics))...)
 }
 
-// Update is never reached with a change: every argument forces a replacement.
-func (r *sshKeyResource) Update(_ context.Context, _ resource.UpdateRequest, resp *resource.UpdateResponse) {
-	resp.Diagnostics.AddError("SSH keys cannot be updated", "The platform has no update for an SSH key; change it by replacing it. This is a provider bug: the change should have planned a replacement.")
+// Update sends the new public key: the platform updates a key by name, also while instances use it.
+func (r *sshKeyResource) Update(ctx context.Context, req resource.UpdateRequest, resp *resource.UpdateResponse) {
+	if r.pd == nil {
+		return
+	}
+	var plan, state sshKeyResourceModel
+	resp.Diagnostics.Append(decodePlan(ctx, req.Plan, &plan)...)
+	resp.Diagnostics.Append(decodeState(ctx, req.State, &state)...)
+	if resp.Diagnostics.HasError() {
+		return
+	}
+	project, workspace := plan.Metadata.Project.ValueString(), stringOr(plan.Metadata.Workspace, "")
+	obj := &apiv1.SshKey{
+		TypeMeta: apiv1.TypeMeta{APIVersion: apiv1.APIVersion, Kind: apiv1.KindSshKey},
+		Metadata: apiv1.ObjectMeta{Name: plan.Metadata.Name.ValueString(), Project: project, Workspace: workspace},
+		Spec:     apiv1.SshKeySpec{PublicKey: plan.Spec.PublicKey.ValueString(), Sharing: sharingToSDK(ctx, plan.Spec.Sharing, &resp.Diagnostics)},
+	}
+	if resp.Diagnostics.HasError() {
+		return
+	}
+	out, err := r.keys(project, workspace).Update(ctx, obj, gpupaas.UpdateOptions{})
+	if err != nil {
+		handleAPIError(&resp.Diagnostics, err, "Update SSH key", nil)
+		return
+	}
+	plan.ID = state.ID
+	resp.Diagnostics.Append(resp.State.Set(ctx, sshKeyModelFromServer(ctx, plan, out, &resp.Diagnostics))...)
 }
 
 func (r *sshKeyResource) Delete(ctx context.Context, req resource.DeleteRequest, resp *resource.DeleteResponse) {
