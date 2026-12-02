@@ -62,6 +62,13 @@ resource "gpupaas_kubernetes_cluster" "demo" {
 
     # Tags are edited in place, without redeploying the cluster; tags set elsewhere are left alone.
     tags = { team = "platform" }
+
+    # Optional cloud-init for every node of the cluster (one value for the whole cluster, sensitive):
+    # extra_cloud_init = <<-EOT
+    #   #cloud-config
+    #   runcmd:
+    #     - echo "node bootstrapped"
+    # EOT
   }
 
   timeouts = {

@@ -204,6 +204,12 @@ func (r *mksClusterResource) Schema(_ context.Context, _ resource.SchemaRequest,
 						NestedObject:        schema.NestedAttributeObject{Attributes: groupAttrs(false)},
 					},
 					"tags": schema.MapAttribute{Optional: true, ElementType: types.StringType, MarkdownDescription: "Tags for the cluster."},
+					"extra_cloud_init": schema.StringAttribute{
+						Optional:  true,
+						Sensitive: true,
+						MarkdownDescription: "Cloud-init user data added to the bootstrap of every node of the cluster (plain text, for example a `#cloud-config` document). " +
+							"It is one value for the whole cluster: the platform has no per-node or per-pool user data. Leave it out to keep the SKU default.",
+					},
 					"contract_term": schema.StringAttribute{
 						Optional:            true,
 						Computed:            true,

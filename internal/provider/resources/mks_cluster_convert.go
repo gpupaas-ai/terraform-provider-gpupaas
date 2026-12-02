@@ -87,6 +87,7 @@ type mksSpecModel struct {
 	WorkerPools       []mksWorkerPoolModel  `tfsdk:"worker_pools"`
 	Tags              types.Map             `tfsdk:"tags"`
 	ContractTerm      types.String          `tfsdk:"contract_term"`
+	ExtraCloudInit    types.String          `tfsdk:"extra_cloud_init"`
 }
 
 type mksNodeModel struct {
@@ -304,6 +305,14 @@ func buildMKSClusterAfter(plan mksResourceModel, current *apiv1.MKSCluster, prio
 		spec.Tags = mergeManagedLabels(spec.Tags, priorTags, plannedTags)
 	} else {
 		spec.Tags = plannedTags // a create, or no knowledge of what the user managed before
+	}
+	// One cloud-init value for every node of the cluster. Removing it from the configuration clears it; a
+	// value nobody set through Terraform (the console, for example) is left as the platform holds it.
+	switch {
+	case set(p.ExtraCloudInit):
+		spec.ExtraCloudInit = p.ExtraCloudInit.ValueString()
+	case priorState != nil && set(priorState.Spec.ExtraCloudInit):
+		spec.ExtraCloudInit = ""
 	}
 	if set(p.ContractTerm) {
 		billing := apiv1.MKSBilling{Variables: map[string]string{}}
@@ -624,6 +633,15 @@ func keepOrDrift(prior types.String, server string, importing bool) types.String
 	return prior
 }
 
+// unmaskedString returns "" for a value the API masks with asterisks (it reports a secret as "******"), so
+// that keepOrDrift keeps the configured value instead of reading the mask as a change.
+func unmaskedString(v string) string {
+	if v != "" && strings.Trim(v, "*") == "" {
+		return ""
+	}
+	return v
+}
+
 // scalingCount is the number of nodes a group has or asks for: the count of a manual group, the
 // current size (desired) of an automatic one.
 func scalingCount(g *apiv1.MKSNodeGroup) int64 {
@@ -913,6 +931,8 @@ func mksClusterModelFromServer(base mksResourceModel, srv *apiv1.MKSCluster, nod
 	// The configured tags are kept as long as the cluster holds each of them; tags set elsewhere stay out of the state.
 	// An empty configured map stays an empty map.
 	spec.Tags = keepOrDriftLabels(base.Spec.Tags, s.Tags, importing)
+	// The platform may hold the value or report it masked: a masked value is not a change.
+	spec.ExtraCloudInit = keepOrDrift(base.Spec.ExtraCloudInit, unmaskedString(s.ExtraCloudInit), importing)
 	spec.ContractTerm = types.StringNull()
 	if s.Billing != nil {
 		if ct, ok := s.Billing.Variables["ContractTerm"]; ok {
