@@ -208,9 +208,11 @@ func (r *mksClusterResource) Schema(_ context.Context, _ resource.SchemaRequest,
 					"extra_cloud_init": schema.StringAttribute{
 						Optional:   true,
 						Sensitive:  true,
-						Validators: []validator.String{base64Validator{what: "spec.extra_cloud_init"}},
-						MarkdownDescription: "User data run when each node of the cluster is bootstrapped, **base64-encoded**: the API takes it encoded and the provider sends it as written. " +
+						Validators: []validator.String{base64Validator{what: "spec.extra_cloud_init"}, noShebangValidator{what: "spec.extra_cloud_init"}},
+						MarkdownDescription: "Shell commands run when each node of the cluster is bootstrapped, **base64-encoded**: the API takes it encoded and the provider sends it as written. " +
 							"Encode it in the configuration, for example `base64encode(file(\"init.sh\"))`; a value that is not valid base64 fails the plan. " +
+							"Write only the commands, **without a shebang line** (`#!/bin/bash`): the platform adds the shebang itself and places your commands and its own command after it, so a shebang of your own makes the user data fail and the plan refuses it. " +
+							"It is a script, not a cloud-config document. " +
 							"This differs from the `user_data` of a VM or bare-metal instance, which is plain text. " +
 							"It is one value for the whole cluster: the platform has no per-node or per-pool user data. Leave it out to keep the SKU default.",
 					},
