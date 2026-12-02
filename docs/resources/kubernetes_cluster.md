@@ -79,7 +79,8 @@ resource "gpupaas_kubernetes_cluster" "demo" {
     tags = { team = "platform" }
 
     # Optional user data for every node of the cluster (one value for the whole cluster, sensitive). The API takes it
-    # base64-encoded and the provider sends it as written, so encode it here:
+    # base64-encoded and the provider sends it as written, so encode it here. init.sh holds only the shell commands:
+    # no "#!/bin/bash" line, the platform adds it, and one of your own makes the user data fail (the plan refuses it).
     # extra_cloud_init = base64encode(file("init.sh"))
   }
 
@@ -220,7 +221,7 @@ Optional:
 
 - `blueprint` (Attributes) Blueprint applied to the cluster. Defaults to the profile's blueprint. (see [below for nested schema](#nestedatt--spec--blueprint))
 - `contract_term` (String) Billing contract term in months (`0` is on demand). Must be one the profile allows.
-- `extra_cloud_init` (String, Sensitive) User data run when each node of the cluster is bootstrapped, **base64-encoded**: the API takes it encoded and the provider sends it as written. Encode it in the configuration, for example `base64encode(file("init.sh"))`; a value that is not valid base64 fails the plan. This differs from the `user_data` of a VM or bare-metal instance, which is plain text. It is one value for the whole cluster: the platform has no per-node or per-pool user data. Leave it out to keep the SKU default.
+- `extra_cloud_init` (String, Sensitive) Shell commands run when each node of the cluster is bootstrapped, **base64-encoded**: the API takes it encoded and the provider sends it as written. Encode it in the configuration, for example `base64encode(file("init.sh"))`; a value that is not valid base64 fails the plan. Write only the commands, **without a shebang line** (`#!/bin/bash`): the platform adds the shebang itself and places your commands and its own command after it, so a shebang of your own makes the user data fail and the plan refuses it. It is a script, not a cloud-config document. This differs from the `user_data` of a VM or bare-metal instance, which is plain text. It is one value for the whole cluster: the platform has no per-node or per-pool user data. Leave it out to keep the SKU default.
 - `location` (String) Datacenter the cluster is placed in. Defaults to the profile's datacenter.
 - `networking` (Attributes) Network settings. Defaults come from the profile. Controllers of release v3.1.41 and later place nodes per pool and clear the cluster-level `vpc` and `subnet`: set `network` on each pool instead. (see [below for nested schema](#nestedatt--spec--networking))
 - `tags` (Map of String) Tags for the cluster.
