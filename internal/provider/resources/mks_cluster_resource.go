@@ -19,6 +19,7 @@ import (
 	"github.com/hashicorp/terraform-plugin-framework/resource/schema/planmodifier"
 	"github.com/hashicorp/terraform-plugin-framework/resource/schema/stringdefault"
 	"github.com/hashicorp/terraform-plugin-framework/resource/schema/stringplanmodifier"
+	"github.com/hashicorp/terraform-plugin-framework/schema/validator"
 	"github.com/hashicorp/terraform-plugin-framework/types"
 
 	"github.com/gpupaas-ai/terraform-provider-gpupaas/internal/client"
@@ -205,9 +206,12 @@ func (r *mksClusterResource) Schema(_ context.Context, _ resource.SchemaRequest,
 					},
 					"tags": schema.MapAttribute{Optional: true, ElementType: types.StringType, MarkdownDescription: "Tags for the cluster."},
 					"extra_cloud_init": schema.StringAttribute{
-						Optional:  true,
-						Sensitive: true,
-						MarkdownDescription: "Cloud-init user data added to the bootstrap of every node of the cluster (plain text, for example a `#cloud-config` document). " +
+						Optional:   true,
+						Sensitive:  true,
+						Validators: []validator.String{base64Validator{what: "spec.extra_cloud_init"}},
+						MarkdownDescription: "User data run when each node of the cluster is bootstrapped, **base64-encoded**: the API takes it encoded and the provider sends it as written. " +
+							"Encode it in the configuration, for example `base64encode(file(\"init.sh\"))`; a value that is not valid base64 fails the plan. " +
+							"This differs from the `user_data` of a VM or bare-metal instance, which is plain text. " +
 							"It is one value for the whole cluster: the platform has no per-node or per-pool user data. Leave it out to keep the SKU default.",
 					},
 					"contract_term": schema.StringAttribute{

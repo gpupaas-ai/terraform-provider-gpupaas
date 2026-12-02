@@ -1,7 +1,9 @@
 package provider_test
 
 import (
+	"encoding/base64"
 	"fmt"
+	"regexp"
 	"testing"
 
 	"github.com/gpupaas-ai/gpupaas-go/mock/clusterapi"
@@ -10,16 +12,18 @@ import (
 	"github.com/hashicorp/terraform-plugin-testing/terraform"
 )
 
-// RC-57864: spec.extra_cloud_init is one cloud-init value for the whole cluster. It is sent on create, an edit is an
+// RC-57864: spec.extra_cloud_init is one cloud-init value for the whole cluster, base64-encoded as the API takes it and
+// sent as written. It is sent on create, an edit is an
 // in place update, an unchanged value plans nothing, and removing it from the configuration clears it.
 func TestAccMKSCluster_extraCloudInit(t *testing.T) {
 	srv := newPoolsMock(t, clusterapi.Options{})
-	const first = "#cloud-config\nruncmd:\n  - echo first\n"
-	const second = "#cloud-config\nruncmd:\n  - echo second\n"
+	const first = "echo first\n"
+	const second = "echo second\n"
 	cfg := func(v string) string {
 		extra := ""
 		if v != "" {
-			extra = fmt.Sprintf("    extra_cloud_init = %q", v)
+			// The attribute holds base64, as the API takes it: the configuration encodes the script.
+			extra = fmt.Sprintf("    extra_cloud_init = base64encode(%q)", v)
 		}
 		return poolsConfigWith(srv.URL, "1.35", cpNetwork, "", extra, "")
 	}
@@ -29,8 +33,13 @@ func TestAccMKSCluster_extraCloudInit(t *testing.T) {
 			if c == nil {
 				return fmt.Errorf("cluster c1 does not exist")
 			}
-			if c.Spec.ExtraCloudInit != want {
-				return fmt.Errorf("the platform holds extraCloudInit %q, want %q", c.Spec.ExtraCloudInit, want)
+			// The platform holds the value base64-encoded; the user writes plain text.
+			wantWire := ""
+			if want != "" {
+				wantWire = base64.StdEncoding.EncodeToString([]byte(want))
+			}
+			if c.Spec.ExtraCloudInit != wantWire {
+				return fmt.Errorf("the platform holds extraCloudInit %q, want %q (the base64 of %q)", c.Spec.ExtraCloudInit, wantWire, want)
 			}
 			return nil
 		}
@@ -41,7 +50,7 @@ func TestAccMKSCluster_extraCloudInit(t *testing.T) {
 		Steps: []resource.TestStep{
 			{
 				Config: cfg(first),
-				Check:  resource.ComposeAggregateTestCheckFunc(resource.TestCheckResourceAttr(mksAddr, "spec.extra_cloud_init", first), held(first)),
+				Check:  resource.ComposeAggregateTestCheckFunc(resource.TestCheckResourceAttr(mksAddr, "spec.extra_cloud_init", base64.StdEncoding.EncodeToString([]byte(first))), held(first)),
 			},
 			{
 				// The same value again: nothing to do.
@@ -54,7 +63,7 @@ func TestAccMKSCluster_extraCloudInit(t *testing.T) {
 				ConfigPlanChecks: resource.ConfigPlanChecks{
 					PreApply: []plancheck.PlanCheck{plancheck.ExpectResourceAction(mksAddr, plancheck.ResourceActionUpdate)},
 				},
-				Check: resource.ComposeAggregateTestCheckFunc(resource.TestCheckResourceAttr(mksAddr, "spec.extra_cloud_init", second), held(second)),
+				Check: resource.ComposeAggregateTestCheckFunc(resource.TestCheckResourceAttr(mksAddr, "spec.extra_cloud_init", base64.StdEncoding.EncodeToString([]byte(second))), held(second)),
 			},
 			{
 				// Removed from the configuration: cleared on the platform, and the next plan is empty.
@@ -63,6 +72,21 @@ func TestAccMKSCluster_extraCloudInit(t *testing.T) {
 					PreApply: []plancheck.PlanCheck{plancheck.ExpectResourceAction(mksAddr, plancheck.ResourceActionUpdate)},
 				},
 				Check: resource.ComposeAggregateTestCheckFunc(resource.TestCheckNoResourceAttr(mksAddr, "spec.extra_cloud_init"), held("")),
+			},
+		},
+	})
+}
+
+// A plain script is refused at plan time: the API takes the value base64-encoded.
+func TestAccMKSCluster_extraCloudInitMustBeBase64(t *testing.T) {
+	srv := newPoolsMock(t, clusterapi.Options{})
+	resource.Test(t, resource.TestCase{
+		ProtoV6ProviderFactories: protoFactories(),
+		Steps: []resource.TestStep{
+			{
+				Config:      poolsConfigWith(srv.URL, "1.35", cpNetwork, "", `    extra_cloud_init = "echo hello"`, ""),
+				PlanOnly:    true,
+				ExpectError: regexp.MustCompile(`Value is not base64-encoded`),
 			},
 		},
 	})

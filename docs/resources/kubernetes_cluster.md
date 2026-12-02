@@ -78,12 +78,9 @@ resource "gpupaas_kubernetes_cluster" "demo" {
     # Tags are edited in place, without redeploying the cluster; tags set elsewhere are left alone.
     tags = { team = "platform" }
 
-    # Optional cloud-init for every node of the cluster (one value for the whole cluster, sensitive):
-    # extra_cloud_init = <<-EOT
-    #   #cloud-config
-    #   runcmd:
-    #     - echo "node bootstrapped"
-    # EOT
+    # Optional user data for every node of the cluster (one value for the whole cluster, sensitive). The API takes it
+    # base64-encoded and the provider sends it as written, so encode it here:
+    # extra_cloud_init = base64encode(file("init.sh"))
   }
 
   timeouts = {
@@ -223,7 +220,7 @@ Optional:
 
 - `blueprint` (Attributes) Blueprint applied to the cluster. Defaults to the profile's blueprint. (see [below for nested schema](#nestedatt--spec--blueprint))
 - `contract_term` (String) Billing contract term in months (`0` is on demand). Must be one the profile allows.
-- `extra_cloud_init` (String, Sensitive) Cloud-init user data added to the bootstrap of every node of the cluster (plain text, for example a `#cloud-config` document). It is one value for the whole cluster: the platform has no per-node or per-pool user data. Leave it out to keep the SKU default.
+- `extra_cloud_init` (String, Sensitive) User data run when each node of the cluster is bootstrapped, **base64-encoded**: the API takes it encoded and the provider sends it as written. Encode it in the configuration, for example `base64encode(file("init.sh"))`; a value that is not valid base64 fails the plan. This differs from the `user_data` of a VM or bare-metal instance, which is plain text. It is one value for the whole cluster: the platform has no per-node or per-pool user data. Leave it out to keep the SKU default.
 - `location` (String) Datacenter the cluster is placed in. Defaults to the profile's datacenter.
 - `networking` (Attributes) Network settings. Defaults come from the profile. Controllers of release v3.1.41 and later place nodes per pool and clear the cluster-level `vpc` and `subnet`: set `network` on each pool instead. (see [below for nested schema](#nestedatt--spec--networking))
 - `tags` (Map of String) Tags for the cluster.
