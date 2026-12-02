@@ -10,15 +10,14 @@ terraform {
 }
 
 # All attributes are optional; explicit values override the corresponding
-# environment variables (GPUPAAS_ENDPOINT, GPUPAAS_API_KEY / GPUPAAS_TOKEN,
-# GPUPAAS_USER_AGENT). Endpoint defaults to https://console.gpupaas.ai.
+# environment variables (GPUPAAS_ENDPOINT, GPUPAAS_API_KEY). Endpoint defaults to
+# https://console.gpupaas.ai. api_key is the API key you copy from the console.
 provider "gpupaas" {
-  endpoint   = "https://console.gpupaas.ai"
-  token      = var.gpupaas_token
-  user_agent = "my-team/1.0"
+  endpoint = "https://console.gpupaas.ai"
+  api_key  = var.gpupaas_api_key
 }
 
-variable "gpupaas_token" {
+variable "gpupaas_api_key" {
   type      = string
   sensitive = true
 }

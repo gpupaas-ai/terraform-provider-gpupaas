@@ -25,15 +25,14 @@ terraform {
 }
 
 # All attributes are optional; explicit values override the corresponding
-# environment variables (GPUPAAS_ENDPOINT, GPUPAAS_API_KEY / GPUPAAS_TOKEN,
-# GPUPAAS_USER_AGENT). Endpoint defaults to https://console.gpupaas.ai.
+# environment variables (GPUPAAS_ENDPOINT, GPUPAAS_API_KEY). Endpoint defaults to
+# https://console.gpupaas.ai. api_key is the API key you copy from the console.
 provider "gpupaas" {
-  endpoint   = "https://console.gpupaas.ai"
-  token      = var.gpupaas_token
-  user_agent = "my-team/1.0"
+  endpoint = "https://console.gpupaas.ai"
+  api_key  = var.gpupaas_api_key
 }
 
-variable "gpupaas_token" {
+variable "gpupaas_api_key" {
   type      = string
   sensitive = true
 }
@@ -44,9 +43,9 @@ variable "gpupaas_token" {
 
 ### Optional
 
+- `api_key` (String, Sensitive) API key used for authentication: the key you copy from the console. Falls back to `GPUPAAS_API_KEY`.
 - `endpoint` (String) Base URL of the GPU PaaS API. Defaults to `https://console.gpupaas.ai`. Falls back to `GPUPAAS_ENDPOINT`.
 - `insecure` (Boolean) Skip TLS certificate verification. Intended only for test environments with self-signed certificates. Falls back to `GPUPAAS_INSECURE` (`true`/`1`). Defaults to `false`.
 - `organization_id` (String) Organization the API key acts in: its id or its exact, case-sensitive name, sent as the `X-Organization-ID` header. Leave it unset with an organization-level API key, which is bound to its organization (the platform ignores the value for such a key). A partner-level API key is not bound to an organization and must set it; the organization must belong to the key's partner. Falls back to `GPUPAAS_ORGANIZATION_ID`.
 - `request_timeout` (String) Time limit for one API request, as a duration such as `90s` or `2m`. Defaults to `30s`. Raise it for very large clusters, whose responses take longer. It limits a single request: how long an operation may run is set by the `timeouts` block of each resource. Falls back to `GPUPAAS_REQUEST_TIMEOUT`.
-- `token` (String, Sensitive) API token used for authentication. Falls back to `GPUPAAS_API_KEY`, then `GPUPAAS_TOKEN`.
-- `user_agent` (String) Custom User-Agent suffix appended to outbound API requests. Falls back to `GPUPAAS_USER_AGENT`.
+- `token` (String, Sensitive, Deprecated) Deprecated: use `api_key`. The old name of the same value. Falls back to `GPUPAAS_API_KEY`, then `GPUPAAS_TOKEN`.

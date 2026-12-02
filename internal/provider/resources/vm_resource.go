@@ -169,7 +169,6 @@ func (r *vmResource) Schema(_ context.Context, _ resource.SchemaRequest, resp *r
 							"It can be increased on an existing VM, which resizes the disk in place and does not replace the VM; it cannot be decreased (the plan fails).",
 						PlanModifiers: []planmodifier.Int64{int64planmodifier.UseStateForUnknown()},
 					},
-					"sharing": SharingResourceAttribute(),
 					"gpu_model": schema.StringAttribute{
 						Computed:            true,
 						PlanModifiers:       useState,

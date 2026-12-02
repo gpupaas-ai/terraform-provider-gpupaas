@@ -258,20 +258,7 @@ resource "terraform_data" "t" {
 	})
 }
 
-// A sharing list the user wrote as [] is kept as [] (the platform drops it), on a VM and on a volume.
-func TestAccVM_anEmptySharingListIsKept(t *testing.T) {
-	srv, _ := newVMMock(t, vmapi.Options{})
-	cfg := vmConfig(srv.URL, "    sharing = { share_mode = \"ALL_WORKSPACES\", workspaces = [] }", "")
-	resource.Test(t, resource.TestCase{
-		ProtoV6ProviderFactories: protoFactories(),
-		CheckDestroy:             checkVMGone(srv),
-		Steps: []resource.TestStep{
-			{Config: cfg, Check: resource.TestCheckResourceAttr(vmAddr, "spec.sharing.workspaces.#", "0")},
-			{Config: cfg, PlanOnly: true},
-		},
-	})
-}
-
+// A sharing list the user wrote as [] is kept as [] (the platform drops it), on a volume.
 func TestAccStorage_anEmptySharingListIsKept(t *testing.T) {
 	srv := newStorageMock(t)
 	cfg := devConfig(srv.URL, fmt.Sprintf(`
@@ -334,11 +321,10 @@ func TestAccProvider_anUnknownSettingIsReported(t *testing.T) {
 	srv, _ := newBMMock(t, bmapi.Options{})
 	for _, c := range []struct{ attr, value, want string }{
 		{"organization_id", `terraform_data.v.output`, `Unknown organization_id`},
-		{"user_agent", `terraform_data.v.output`, `Unknown user_agent`},
 		{"insecure", `terraform_data.b.output`, `Unknown insecure`},
 	} {
 		t.Run(c.attr, func(t *testing.T) {
-			cfg := strings.Replace(bmConfig(srv.URL, "", ""), `token    = "test"`, "token    = \"test\"\n  "+c.attr+" = "+c.value, 1) + `
+			cfg := strings.Replace(bmConfig(srv.URL, "", ""), `api_key  = "test"`, "api_key  = \"test\"\n  "+c.attr+" = "+c.value, 1) + `
 resource "terraform_data" "v" {
   input = "x"
 }

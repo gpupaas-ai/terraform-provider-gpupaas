@@ -115,15 +115,13 @@ func TestBareMetalModelFromServer(t *testing.T) {
 	ctx := context.Background()
 
 	// Create/update: configured values stay, computed ones come from the platform, default
-	// sharing is not shown, the password and user data stay as configured.
+	// the password and user data stay as configured.
 	base := bareMetalResourceModel{
 		Metadata: MetadataModel{Name: str("b1"), Project: str("p"), Workspace: str("ws")},
 		Spec: bareMetalSpecModel{
 			Type: str("bm-l40s"), Image: str("ubuntu-22"), SSHKey: str("mine"), UserPassword: str("pw"), UserData: str("#cloud-config"),
 			Datacenter: types.StringNull(), VPC: types.StringNull(), Subnet: types.StringNull(),
 			AssignPublicIP: types.BoolNull(), ContractTerm: types.Int64Null(),
-			// decodeState hands an unset block back as an object whose attributes are all null
-			Sharing: &SharingModel{ShareMode: types.StringNull(), Workspaces: types.ListNull(types.StringType), Projects: types.ListNull(projectSharingObjectType)},
 		},
 	}
 	out := bareMetalModelFromServer(ctx, base, serverBareMetal(), true, &d)
@@ -133,9 +131,6 @@ func TestBareMetalModelFromServer(t *testing.T) {
 	s := out.Spec
 	if s.Datacenter.ValueString() != "dc1" || s.GPUName.ValueString() != "L40S" || s.ProvisionerType.ValueString() != "bcm" || s.ComputeInstanceID.ValueString() != "ci-1" {
 		t.Fatalf("computed fields = %+v", s)
-	}
-	if s.Sharing != nil {
-		t.Fatalf("default sharing shown: %+v", s.Sharing)
 	}
 	if s.UserPassword.ValueString() != "pw" || s.UserData.ValueString() != "#cloud-config" {
 		t.Fatalf("write-only/encoded fields changed: password=%v userdata=%v", s.UserPassword.IsNull(), s.UserData)
@@ -163,14 +158,6 @@ func TestBareMetalModelFromServer(t *testing.T) {
 	imp := bareMetalModelFromServer(ctx, bareMetalResourceModel{Metadata: MetadataModel{Name: str("b1"), Project: str("p"), Workspace: str("ws")}}, serverBareMetal(), true, &d)
 	if imp.Spec.Type.ValueString() != "bm-l40s" || imp.Spec.Image.ValueString() != "ubuntu-22" || imp.Spec.SSHKey.ValueString() != "mine" || imp.Spec.UserData.ValueString() != "I2Nsb3VkLWNvbmZpZw==" {
 		t.Fatalf("import = %+v", imp.Spec)
-	}
-
-	// Non-default sharing is shown even when none was configured (someone shared it).
-	shared := serverBareMetal()
-	shared.Spec.Sharing = &apiv1.DevSharingSpec{ShareMode: "ALL_WORKSPACES"}
-	out = bareMetalModelFromServer(ctx, base, shared, true, &d)
-	if out.Spec.Sharing == nil || out.Spec.Sharing.ShareMode.ValueString() != "ALL_WORKSPACES" {
-		t.Fatalf("sharing = %+v", out.Spec.Sharing)
 	}
 }
 

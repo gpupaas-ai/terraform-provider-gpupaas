@@ -155,7 +155,6 @@ func (r *bareMetalResource) Schema(_ context.Context, _ resource.SchemaRequest, 
 						PlanModifiers:       []planmodifier.Int64{int64planmodifier.UseStateForUnknown()},
 						MarkdownDescription: "Contract term in months, one the SKU offers.",
 					},
-					"sharing": SharingResourceAttribute(),
 					"gpu_name": schema.StringAttribute{
 						Computed:            true,
 						PlanModifiers:       useState,

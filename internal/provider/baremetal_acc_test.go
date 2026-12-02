@@ -194,8 +194,6 @@ func TestAccBareMetal_lifecycle(t *testing.T) {
 					resource.TestCheckResourceAttr(bmAddr, "spec.assign_public_ip", "false"),
 					resource.TestCheckResourceAttr(bmAddr, "spec.contract_term", "0"),
 					resource.TestCheckResourceAttrSet(bmAddr, "spec.compute_instance_id"),
-					// The platform's default sharing is not shown as a change.
-					resource.TestCheckNoResourceAttr(bmAddr, "spec.sharing.share_mode"),
 					func(s *terraform.State) error {
 						firstInstance = s.RootModule().Resources[bmAddr].Primary.Attributes["spec.compute_instance_id"]
 						return nil
