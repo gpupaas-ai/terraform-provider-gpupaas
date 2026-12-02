@@ -25,11 +25,17 @@ import (
 //
 // It leaves unknown what the platform may change: the rest of status, the modifier, and the
 // labels and annotations, which the platform can add to. A plan that replaces the resource is left
-// alone (a new resource has no state to keep), and so is a create, and a value that is empty in
-// the state, so that a stale empty value cannot make the apply return something the plan did not
-// promise.
+// alone, and so is a value that is empty in the state, so that a stale empty value cannot make the
+// apply return something the plan did not promise. A create is handled by keepNullOnCreate.
 func keepStableOnUpdate(ctx context.Context, req resource.ModifyPlanRequest, resp *resource.ModifyPlanResponse, stableStatus ...string) {
-	if req.State.Raw.IsNull() || req.Plan.Raw.IsNull() || len(resp.RequiresReplace) > 0 {
+	if req.Plan.Raw.IsNull() {
+		return
+	}
+	if req.State.Raw.IsNull() {
+		keepNullOnCreate(ctx, req, resp)
+		return
+	}
+	if len(resp.RequiresReplace) > 0 {
 		return
 	}
 
@@ -114,6 +120,34 @@ func keepStableOnUpdate(ctx context.Context, req resource.ModifyPlanRequest, res
 	resp.Diagnostics.Append(resp.Plan.SetAttribute(ctx, path.Root("status"), next)...)
 }
 
+// keepNullOnCreate is the create side of the same rule (RC-57967). A new resource plans every Optional+Computed
+// metadata value the configuration leaves out as "(known after apply)": the description, display name, labels and
+// annotations, which nobody set. They are noise in a day-0 plan. Plan them as null instead. The apply stores the
+// planned null (keepPlannedNullMetadata), so it cannot return a value the plan did not promise, and the next
+// refresh shows what the platform holds.
+//
+// created_by and modified_by stay unknown: the platform sets them on every create, and a planned null cannot
+// become a value.
+func keepNullOnCreate(ctx context.Context, req resource.ModifyPlanRequest, resp *resource.ModifyPlanResponse) {
+	md := path.Root("metadata")
+	for _, name := range plannedNullMetadata {
+		p := md.AtName(name)
+		var planned, configured attr.Value
+		if resp.Plan.GetAttribute(ctx, p, &planned).HasError() || !planned.IsUnknown() {
+			continue
+		}
+		if req.Config.GetAttribute(ctx, p, &configured).HasError() || !configured.IsNull() {
+			continue
+		}
+		switch planned.(type) {
+		case types.String:
+			resp.Diagnostics.Append(resp.Plan.SetAttribute(ctx, p, types.StringNull())...)
+		case types.Map:
+			resp.Diagnostics.Append(resp.Plan.SetAttribute(ctx, p, types.MapNull(types.StringType))...)
+		}
+	}
+}
+
 // unknownOf returns the unknown value of an attribute type.
 func unknownOf(t attr.Type) attr.Value {
 	switch tt := t.(type) {
@@ -153,6 +187,10 @@ var plannedNullMetadata = []string{"display_name", "description", "labels", "ann
 // a decoded model cannot tell a kept null from a value that is only known after apply.
 func keepPlannedNullMetadata(ctx context.Context, plan tfsdk.Plan, state *tfsdk.State) diag.Diagnostics {
 	var diags diag.Diagnostics
+	// A create that failed before the resource existed has no state: writing into it would create one.
+	if state.Raw.IsNull() {
+		return diags
+	}
 	for _, name := range plannedNullMetadata {
 		p := path.Root("metadata").AtName(name)
 		var planned attr.Value

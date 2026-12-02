@@ -124,11 +124,19 @@ data "gpupaas_workspace" "w" {
 			{
 				Config: cfg,
 				Check: resource.ComposeAggregateTestCheckFunc(
-					// an unset display name defaults to the name on the platform
-					resource.TestCheckResourceAttr(wsAddr, "metadata.display_name", "plain"),
+					// An unset display name is not planned as "(known after apply)" (RC-57967), so the apply stores
+					// none; the platform defaults it to the name, which the next refresh reads (below) and the data
+					// source reads at once.
+					resource.TestCheckNoResourceAttr(wsAddr, "metadata.display_name"),
 					resource.TestCheckResourceAttr("data.gpupaas_workspace.w", "id", "system-catalog/plain"),
 					resource.TestCheckResourceAttr("data.gpupaas_workspace.w", "metadata.display_name", "plain"),
 				),
+			},
+			{
+				// The refresh brings in what the platform defaulted, and the plan stays empty.
+				Config:           cfg,
+				ConfigPlanChecks: resource.ConfigPlanChecks{PreApply: []plancheck.PlanCheck{plancheck.ExpectEmptyPlan()}},
+				Check:            resource.TestCheckResourceAttr(wsAddr, "metadata.display_name", "plain"),
 			},
 			{Config: cfg, PlanOnly: true},
 		},
