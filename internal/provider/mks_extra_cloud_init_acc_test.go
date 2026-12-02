@@ -91,3 +91,18 @@ func TestAccMKSCluster_extraCloudInitMustBeBase64(t *testing.T) {
 		},
 	})
 }
+
+// A script that starts with a shebang is refused at plan time: the platform writes the shebang itself.
+func TestAccMKSCluster_extraCloudInitMustNotStartWithAShebang(t *testing.T) {
+	srv := newPoolsMock(t, clusterapi.Options{})
+	resource.Test(t, resource.TestCase{
+		ProtoV6ProviderFactories: protoFactories(),
+		Steps: []resource.TestStep{
+			{
+				Config:      poolsConfigWith(srv.URL, "1.35", cpNetwork, "", `    extra_cloud_init = base64encode("#!/bin/bash\necho hello\n")`, ""),
+				PlanOnly:    true,
+				ExpectError: regexp.MustCompile(`User data must not start with a shebang`),
+			},
+		},
+	})
+}
