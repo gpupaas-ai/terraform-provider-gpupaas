@@ -116,54 +116,6 @@ func TestAccMKSCluster_anEmptyWorkerPoolsListIsKept(t *testing.T) {
 	})
 }
 
-// Removing the sharing block makes the volume private again: the platform must be told, and the plan after the
-// apply must be empty.
-func TestAccStorage_removingTheSharingBlockMakesTheVolumePrivate(t *testing.T) {
-	srv := newStorageMock(t)
-	cfg := func(sharing string) string {
-		return devConfig(srv.URL, fmt.Sprintf(`
-resource "gpupaas_high_speed_storage" "v" {
-  metadata = {
-    name    = "shared-fs"
-    project = %q
-  }
-  spec = {
-    type = "weka-fs"
-%s
-  }
-}
-`, testProject, sharing))
-	}
-	resource.Test(t, resource.TestCase{
-		ProtoV6ProviderFactories: protoFactories(),
-		CheckDestroy:             noStorageLeft(srv, "", "shared-fs"),
-		Steps: []resource.TestStep{
-			{
-				Config: cfg(`    sharing = { share_mode = "ALL_WORKSPACES" }`),
-				Check:  resource.TestCheckResourceAttr(hssAddr, "spec.sharing.share_mode", "ALL_WORKSPACES"),
-			},
-			{
-				Config: cfg(""),
-				Check: resource.ComposeAggregateTestCheckFunc(
-					resource.TestCheckNoResourceAttr(hssAddr, "spec.sharing.share_mode"),
-					// the platform must have been told: the state alone cannot tell "sent None" from "sent nothing"
-					func(_ *terraform.State) error {
-						v := srv.Storage(testProject, "", "shared-fs")
-						if v == nil {
-							return fmt.Errorf("volume shared-fs does not exist on the API")
-						}
-						if sh := v.Spec.Sharing; sh != nil && sh.ShareMode != "" && sh.ShareMode != "None" {
-							return fmt.Errorf("the platform still shares the volume (%s)", sh.ShareMode)
-						}
-						return nil
-					},
-				),
-			},
-			{Config: cfg(""), PlanOnly: true},
-		},
-	})
-}
-
 // The credential may come from another resource: ssh_key alone, then a whole spec built from another resource.
 func TestAccBareMetal_anSSHKeyKnownOnlyAfterApplyIsAccepted(t *testing.T) {
 	srv, _ := newBMMock(t, bmapi.Options{})
@@ -255,63 +207,6 @@ resource "terraform_data" "t" {
 		ProtoV6ProviderFactories: protoFactories(),
 		CheckDestroy:             checkVMGone(srv),
 		Steps:                    []resource.TestStep{{Config: cfg}, {Config: cfg, PlanOnly: true}},
-	})
-}
-
-// A sharing list the user wrote as [] is kept as [] (the platform drops it), on a volume.
-func TestAccStorage_anEmptySharingListIsKept(t *testing.T) {
-	srv := newStorageMock(t)
-	cfg := devConfig(srv.URL, fmt.Sprintf(`
-resource "gpupaas_high_speed_storage" "v" {
-  metadata = {
-    name    = "shared-fs"
-    project = %q
-  }
-  spec = {
-    type    = "weka-fs"
-    sharing = { share_mode = "ALL_WORKSPACES", workspaces = [] }
-  }
-}
-`, testProject))
-	resource.Test(t, resource.TestCase{
-		ProtoV6ProviderFactories: protoFactories(),
-		CheckDestroy:             noStorageLeft(srv, "", "shared-fs"),
-		Steps: []resource.TestStep{
-			{Config: cfg, Check: resource.TestCheckResourceAttr(hssAddr, "spec.sharing.workspaces.#", "0")},
-			{Config: cfg, PlanOnly: true},
-		},
-	})
-}
-
-// Writing the same workspaces in another order is not a change the platform applies: the apply must not fail on the
-// order the platform returns, and the next plan must be empty.
-func TestAccStorage_aReorderedSharingListIsAcceptedAndKeptAsWritten(t *testing.T) {
-	srv := newStorageMock(t)
-	cfg := func(list string) string {
-		return devConfig(srv.URL, fmt.Sprintf(`
-resource "gpupaas_high_speed_storage" "v" {
-  metadata = {
-    name    = "shared-fs"
-    project = %q
-  }
-  spec = {
-    type    = "weka-fs"
-    sharing = { share_mode = "SPECIFIC_WORKSPACES", workspaces = %s }
-  }
-}
-`, testProject, list))
-	}
-	resource.Test(t, resource.TestCase{
-		ProtoV6ProviderFactories: protoFactories(),
-		CheckDestroy:             noStorageLeft(srv, "", "shared-fs"),
-		Steps: []resource.TestStep{
-			{Config: cfg(`["a", "b"]`)},
-			{
-				Config: cfg(`["b", "a"]`),
-				Check:  resource.TestCheckResourceAttr(hssAddr, "spec.sharing.workspaces.0", "b"),
-			},
-			{Config: cfg(`["b", "a"]`), PlanOnly: true},
-		},
 	})
 }
 

@@ -10,7 +10,6 @@ import (
 	"github.com/hashicorp/terraform-plugin-framework/path"
 	"github.com/hashicorp/terraform-plugin-framework/resource"
 	"github.com/hashicorp/terraform-plugin-framework/resource/schema"
-	"github.com/hashicorp/terraform-plugin-framework/resource/schema/objectplanmodifier"
 	"github.com/hashicorp/terraform-plugin-framework/resource/schema/planmodifier"
 	"github.com/hashicorp/terraform-plugin-framework/resource/schema/stringplanmodifier"
 	"github.com/hashicorp/terraform-plugin-framework/types"
@@ -39,8 +38,7 @@ type securityRuleModel struct {
 }
 
 type securityGroupSpecModel struct {
-	Rules   []securityRuleModel `tfsdk:"rules"`
-	Sharing *SharingModel       `tfsdk:"sharing"`
+	Rules []securityRuleModel `tfsdk:"rules"`
 }
 
 type securityGroupResourceModel struct {
@@ -55,11 +53,9 @@ func (r *securityGroupResource) Metadata(_ context.Context, req resource.Metadat
 }
 
 func (r *securityGroupResource) Schema(_ context.Context, _ resource.SchemaRequest, resp *resource.SchemaResponse) {
-	sharing := SharingResourceAttribute()
-	sharing.PlanModifiers = []planmodifier.Object{objectplanmodifier.RequiresReplace()}
 	resp.Schema = schema.Schema{
 		MarkdownDescription: "A security group (`dev.envmgmt.io/v1` `SecurityGroup`): the set of rules that decides which traffic may reach the instances that use it. At project or workspace scope. " +
-			"Changing the rules updates the group in place, also while instances use it. Changing the name, project, workspace or sharing replaces it, so detach it from instances first. " +
+			"Changing the rules updates the group in place, also while instances use it. Changing the name, project or workspace replaces it, so detach it from instances first. " +
 			"Name it from a VM, bare-metal machine or cluster with `security_group`.",
 		Attributes: map[string]schema.Attribute{
 			"id": schema.StringAttribute{
@@ -84,7 +80,6 @@ func (r *securityGroupResource) Schema(_ context.Context, _ resource.SchemaReque
 							},
 						},
 					},
-					"sharing": sharing,
 				},
 			},
 			"status": schema.SingleNestedAttribute{
@@ -124,8 +119,7 @@ func (r *securityGroupResource) Create(ctx context.Context, req resource.CreateR
 		TypeMeta: apiv1.TypeMeta{APIVersion: apiv1.APIVersion, Kind: apiv1.KindSecurityGroup},
 		Metadata: apiv1.ObjectMeta{Name: plan.Metadata.Name.ValueString(), Project: project, Workspace: workspace},
 		Spec: apiv1.SecurityGroupSpec{
-			Rules:   rulesToSDK(plan.Spec.Rules),
-			Sharing: sharingToSDK(ctx, plan.Spec.Sharing, &resp.Diagnostics),
+			Rules: rulesToSDK(plan.Spec.Rules),
 		},
 	}
 	if resp.Diagnostics.HasError() {
@@ -180,8 +174,7 @@ func (r *securityGroupResource) Update(ctx context.Context, req resource.UpdateR
 		TypeMeta: apiv1.TypeMeta{APIVersion: apiv1.APIVersion, Kind: apiv1.KindSecurityGroup},
 		Metadata: apiv1.ObjectMeta{Name: plan.Metadata.Name.ValueString(), Project: project, Workspace: workspace},
 		Spec: apiv1.SecurityGroupSpec{
-			Rules:   rulesToSDK(plan.Spec.Rules),
-			Sharing: sharingToSDK(ctx, plan.Spec.Sharing, &resp.Diagnostics),
+			Rules: rulesToSDK(plan.Spec.Rules),
 		},
 	}
 	if resp.Diagnostics.HasError() {
@@ -335,11 +328,6 @@ func securityGroupModelFromServer(ctx context.Context, base securityGroupResourc
 		}
 	}
 	out.Spec.Rules = rules
-	if isDefaultSharing(srv.Spec.Sharing) && !sharingConfigured(base.Spec.Sharing) {
-		out.Spec.Sharing = nil
-	} else {
-		out.Spec.Sharing = sharingFromSDK(ctx, srv.Spec.Sharing, base.Spec.Sharing, diags)
-	}
 	out.Status = sshKeyStatusModel{Status: nullableString(srv.Status.Status), Reason: nullableString(srv.Status.Reason)}
 	return out
 }

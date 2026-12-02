@@ -60,12 +60,6 @@ type bareMetalResourceModel struct {
 	Status          bareMetalStatusModel    `tfsdk:"status"`
 }
 
-// sharingConfigured reports whether a sharing block was set. State decoding turns a null block
-// into one whose attributes are all null.
-func sharingConfigured(s *SharingModel) bool {
-	return s != nil && !(s.ShareMode.IsNull() && s.Workspaces.IsNull() && s.Projects.IsNull())
-}
-
 func bareMetalID(project, workspace, name string) string {
 	if workspace == "" {
 		return project + "/" + name

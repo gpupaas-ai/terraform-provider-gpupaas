@@ -40,9 +40,8 @@ type GPUProvider struct {
 // providerModel matches the provider configuration block in HCL.
 type providerModel struct {
 	Endpoint types.String `tfsdk:"endpoint"`
-	// APIKey is the API key the console gives out. Token is its old name, kept as a deprecated alias.
+	// APIKey is the API key the console gives out.
 	APIKey   types.String `tfsdk:"api_key"`
-	Token    types.String `tfsdk:"token"`
 	Insecure types.Bool   `tfsdk:"insecure"`
 	// OrganizationID is sent as X-Organization-ID when set; partner-level API keys need it, organization-level keys do not.
 	OrganizationID types.String `tfsdk:"organization_id"`
@@ -53,7 +52,6 @@ type providerModel struct {
 // Environment variable suffixes; the brand adds its prefix (GPUPAAS_, ACME_, ...).
 const (
 	envEndpoint = "ENDPOINT"
-	envToken    = "TOKEN"
 	envAPIKey   = "API_KEY"
 	envInsecure = "INSECURE"
 	envOrgID    = "ORGANIZATION_ID"
@@ -145,12 +143,6 @@ func (p *GPUProvider) Schema(_ context.Context, _ provider.SchemaRequest, resp *
 				Sensitive:           true,
 				MarkdownDescription: "API key used for authentication: the key you copy from the console. Falls back to `GPUPAAS_API_KEY`.",
 			},
-			"token": schema.StringAttribute{
-				Optional:            true,
-				Sensitive:           true,
-				DeprecationMessage:  "Use api_key instead; token is the old name of the same value.",
-				MarkdownDescription: "Deprecated: use `api_key`. The old name of the same value. Falls back to `GPUPAAS_API_KEY`, then `GPUPAAS_TOKEN`.",
-			},
 			"organization_id": schema.StringAttribute{
 				Optional: true,
 				MarkdownDescription: "Organization the API key acts in: its id or its exact, case-sensitive name, sent as the `X-Organization-ID` header. " +
@@ -212,21 +204,12 @@ func (p *GPUProvider) Configure(ctx context.Context, req provider.ConfigureReque
 			)
 		}
 	}
-	for _, k := range []struct {
-		name    string
-		unknown bool
-	}{{"api_key", config.APIKey.IsUnknown()}, {"token", config.Token.IsUnknown()}} {
-		if k.unknown {
-			resp.Diagnostics.AddAttributeError(
-				path.Root(k.name),
-				"Unknown "+k.name,
-				p.brand.Rewrite("The provider cannot create the API client because the API key is unknown. Either set it explicitly or via GPUPAAS_API_KEY."),
-			)
-		}
-	}
-	if !config.APIKey.IsNull() && !config.Token.IsNull() && !config.APIKey.IsUnknown() && !config.Token.IsUnknown() {
-		resp.Diagnostics.AddAttributeError(path.Root("token"), "Both api_key and token are set",
-			"token is the old name of api_key. Set only api_key.")
+	if config.APIKey.IsUnknown() {
+		resp.Diagnostics.AddAttributeError(
+			path.Root("api_key"),
+			"Unknown api_key",
+			p.brand.Rewrite("The provider cannot create the API client because the API key is unknown. Either set it explicitly or via GPUPAAS_API_KEY."),
+		)
 	}
 	if resp.Diagnostics.HasError() {
 		return
@@ -234,7 +217,7 @@ func (p *GPUProvider) Configure(ctx context.Context, req provider.ConfigureReque
 
 	b := p.brand
 	endpoint := stringOrEnv(config.Endpoint, b.Env(envEndpoint), b.Endpoint)
-	token := firstNonEmpty(stringOrEmpty(config.APIKey), stringOrEmpty(config.Token), os.Getenv(b.Env(envAPIKey)), os.Getenv(b.Env(envToken)))
+	token := firstNonEmpty(stringOrEmpty(config.APIKey), os.Getenv(b.Env(envAPIKey)))
 	userAgent := b.UserAgent + "/" + p.version
 
 	if token == "" {

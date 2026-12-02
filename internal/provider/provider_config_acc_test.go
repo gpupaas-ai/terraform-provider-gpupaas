@@ -48,3 +48,16 @@ func TestRequestTimeoutReachesTheHTTPClient(t *testing.T) {
 		t.Errorf("insecure with the default limit, got %+v", c)
 	}
 }
+
+// The provider block takes api_key only: token and user_agent are gone, and a configuration that still sets them
+// is refused with the argument's name.
+func TestAccProvider_tokenAndUserAgentAreGone(t *testing.T) {
+	srv, _ := newBMMock(t, bmapi.Options{})
+	for _, attr := range []string{`token = "old"`, `user_agent = "my-team/1.0"`} {
+		cfg := strings.Replace(bmConfig(srv.URL, "", ""), `api_key  = "test"`, "api_key  = \"test\"\n  "+attr, 1)
+		resource.Test(t, resource.TestCase{
+			ProtoV6ProviderFactories: protoFactories(),
+			Steps:                    []resource.TestStep{{Config: cfg, PlanOnly: true, ExpectError: errRe(`Unsupported argument`)}},
+		})
+	}
+}

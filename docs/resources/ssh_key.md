@@ -3,12 +3,12 @@
 page_title: "gpupaas_ssh_key Resource - gpupaas"
 subcategory: ""
 description: |-
-  An SSH public key (dev.envmgmt.io/v1 SshKey), at project or workspace scope. Instances (VMs, bare metal, clusters) name a key of their workspace to install it. Changing the public key updates the key in place, also while instances use it. Changing the name, project, workspace or sharing replaces it.
+  An SSH public key (dev.envmgmt.io/v1 SshKey), at project or workspace scope. Instances (VMs, bare metal, clusters) name a key of their workspace to install it. Changing the public key updates the key in place, also while instances use it. Changing the name, project or workspace replaces it.
 ---
 
 # gpupaas_ssh_key (Resource)
 
-An SSH public key (`dev.envmgmt.io/v1` `SshKey`), at project or workspace scope. Instances (VMs, bare metal, clusters) name a key of their workspace to install it. Changing the public key updates the key in place, also while instances use it. Changing the name, project, workspace or sharing replaces it.
+An SSH public key (`dev.envmgmt.io/v1` `SshKey`), at project or workspace scope. Instances (VMs, bare metal, clusters) name a key of their workspace to install it. Changing the public key updates the key in place, also while instances use it. Changing the name, project or workspace replaces it.
 
 ## Example Usage
 
@@ -60,35 +60,6 @@ Optional:
 Required:
 
 - `public_key` (String) The OpenSSH public key, for example the contents of `id_ed25519.pub`. Changing it updates the key in place.
-
-Optional:
-
-- `sharing` (Attributes) Resource sharing across workspaces or projects. (see [below for nested schema](#nestedatt--spec--sharing))
-
-<a id="nestedatt--spec--sharing"></a>
-### Nested Schema for `spec.sharing`
-
-Required:
-
-- `share_mode` (String) Sharing mode (e.g. `ALL_WORKSPACES`, `SPECIFIC_WORKSPACES`, `SPECIFIC_PROJECTS`).
-
-Optional:
-
-- `projects` (Attributes List) Project sharing entries when `share_mode = SPECIFIC_PROJECTS`. (see [below for nested schema](#nestedatt--spec--sharing--projects))
-- `workspaces` (List of String) Workspaces shared with when `share_mode = SPECIFIC_WORKSPACES`.
-
-<a id="nestedatt--spec--sharing--projects"></a>
-### Nested Schema for `spec.sharing.projects`
-
-Required:
-
-- `name` (String)
-
-Optional:
-
-- `workspaces` (List of String)
-
-
 
 
 <a id="nestedatt--status"></a>
