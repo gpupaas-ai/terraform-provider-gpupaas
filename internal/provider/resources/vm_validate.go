@@ -305,6 +305,12 @@ func validateVMAgainstProfile(s vmSpecModel, prior *vmSpecModel, p *apiv1.VMProf
 		diags.AddAttributeError(root.AtName("gpu_count"), "GPU count required", fmt.Sprintf("SKU %q has GPUs: set spec.preset or spec.gpu_count.", name))
 	}
 
+	// A disk can grow but not shrink: refuse at plan time instead of replacing the VM and losing its data.
+	if size := s.BootDiskSize; !size.IsNull() && !size.IsUnknown() && prior != nil && !prior.BootDiskSize.IsNull() && !prior.BootDiskSize.IsUnknown() &&
+		size.ValueInt64() < prior.BootDiskSize.ValueInt64() {
+		diags.AddAttributeError(root.AtName("boot_disk_size"), "Boot disk cannot be decreased",
+			fmt.Sprintf("The VM's boot disk is %d GB and the configuration asks for %d GB. A disk can only be increased. To go smaller, destroy the VM and create it again with the smaller size (its data is lost).", prior.BootDiskSize.ValueInt64(), size.ValueInt64()))
+	}
 	if size := s.BootDiskSize; !size.IsNull() && !size.IsUnknown() && p.Spec.BootDisk != nil && (prior == nil || prior.BootDiskSize.ValueInt64() != size.ValueInt64()) {
 		lo, okLo := numeric(p.Spec.BootDisk.MinSize)
 		hi, okHi := numeric(p.Spec.BootDisk.MaxSize)

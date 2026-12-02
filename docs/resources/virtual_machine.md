@@ -23,7 +23,7 @@ data "gpupaas_virtual_machine_sku" "small" {
 # gpupaas_ssh_key resources, or in the console.
 
 # One VM from the SKU. Creating it provisions the VM on a host of the SKU's datacenter and waits until it
-# runs. Changing `type`, `image`, the size or the boot disk replaces the VM.
+# runs. Changing `type`, `image` or the size replaces the VM; the boot disk can be increased in place (not decreased).
 resource "gpupaas_virtual_machine" "demo" {
   metadata = {
     name      = "demo-vm"
@@ -176,7 +176,7 @@ Required:
 Optional:
 
 - `assign_public_ip` (Boolean) Assign a public IP. Honored only when the SKU's public IP mode is `Optional`; `Always` and `None` fix it.
-- `boot_disk_size` (Number) Boot disk size in GB, within the SKU's range and a multiple of its step above the minimum. Defaults to the SKU's minimum: Terraform sends it explicitly, because the platform's own default is 40 GB, which can be more than the SKU or the host allows. Changing it replaces the VM.
+- `boot_disk_size` (Number) Boot disk size in GB, within the SKU's range and a multiple of its step above the minimum. Defaults to the SKU's minimum: Terraform sends it explicitly, because the platform's own default is 40 GB, which can be more than the SKU or the host allows. It can be increased on an existing VM, which resizes the disk in place and does not replace the VM; it cannot be decreased (the plan fails).
 - `cpu_count` (String) Number of vCPUs, as the SKU lists it. Together with `memory` (and `gpu_count` for a GPU SKU) it must match one preset row of the SKU. Changing it replaces the VM.
 - `datacenter` (String) Datacenter the VM is placed in, one of the SKU's datacenters. Defaults to the SKU's only datacenter.
 - `gpu_count` (String) Number of GPUs; required for a GPU SKU, where it must match a GPU preset row. Changing it replaces the VM.
