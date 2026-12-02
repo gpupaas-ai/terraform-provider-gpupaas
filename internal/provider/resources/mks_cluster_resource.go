@@ -11,6 +11,7 @@ import (
 	gpupaas "github.com/gpupaas-ai/gpupaas-go"
 	apiv1 "github.com/gpupaas-ai/gpupaas-go/apis/v1alpha1"
 	typed "github.com/gpupaas-ai/gpupaas-go/clientset/typed/v1alpha1"
+	"github.com/hashicorp/terraform-plugin-framework-validators/stringvalidator"
 	"github.com/hashicorp/terraform-plugin-framework/diag"
 	"github.com/hashicorp/terraform-plugin-framework/path"
 	"github.com/hashicorp/terraform-plugin-framework/resource"
@@ -64,9 +65,9 @@ func (r *mksClusterResource) Schema(_ context.Context, _ resource.SchemaRequest,
 	useState := []planmodifier.String{stringplanmodifier.UseStateForUnknown()}
 	groupAttrs := func(isControlPlane bool) map[string]schema.Attribute {
 		attrs := map[string]schema.Attribute{
-			"datacenter": schema.StringAttribute{Optional: true, MarkdownDescription: "Datacenter of the nodes. Nodes are always placed in the cluster's `location`, so this must be left out or equal to it: a per-pool datacenter is not supported."},
-			"os_image":   schema.StringAttribute{Optional: true, MarkdownDescription: "Operating system image, one of the profile's images. Defaults to the profile's default image. Changing it on an existing pool re-images the pool's nodes (a rolling replacement)."},
-			"sku_name":   schema.StringAttribute{Optional: true, MarkdownDescription: "Compute SKU for the nodes (a bare-metal or VM profile name), one of the profile's SKUs. Defaults to the profile's default SKU. The GPU model and the GPU count per node come from the SKU (for a VM SKU from the preset whose name is the `sku_name`); a pool cannot choose them."},
+			"datacenter": schema.StringAttribute{Optional: true, MarkdownDescription: "Datacenter of the nodes. Nodes are always placed in the cluster's `spec.location`, so leave this out (or set it equal to `spec.location`): a per-pool datacenter is not supported."},
+			"os_image":   schema.StringAttribute{Required: true, MarkdownDescription: "Operating system image, one of the profile's images. Changing it on an existing pool re-images the pool's nodes (a rolling replacement)."},
+			"sku_name":   schema.StringAttribute{Required: true, MarkdownDescription: "Compute SKU for the nodes (a bare-metal or VM profile name), one of the profile's SKUs. The GPU model and the GPU count per node come from the SKU (for a VM SKU from the preset whose name is the `sku_name`); a pool cannot choose them."},
 			"sku_type":   schema.StringAttribute{Optional: true, MarkdownDescription: "`BMAAS` (bare metal) or `VMAAS` (virtual machines). The platform stamps it from the SKU."},
 			"ssh_key": schema.StringAttribute{
 				Optional: true,
@@ -74,8 +75,8 @@ func (r *mksClusterResource) Schema(_ context.Context, _ resource.SchemaRequest,
 					"The platform installs one key per cluster: when pools name different keys, the control plane's key is used.",
 			},
 			"network": schema.SingleNestedAttribute{
-				Optional: true,
-				MarkdownDescription: "VPC, subnet and security group of the nodes. Controllers that place nodes per pool require `vpc` and `subnet` for every new pool. " +
+				Required: true,
+				MarkdownDescription: "VPC, subnet and security group of the nodes. `vpc` and `subnet` are required for every group. " +
 					"The network is fixed once the pool exists: to use another one, add a new pool and remove the old one.",
 				Attributes: map[string]schema.Attribute{
 					"vpc":            schema.StringAttribute{Required: true, MarkdownDescription: "Name of the VPC."},
@@ -100,6 +101,13 @@ func (r *mksClusterResource) Schema(_ context.Context, _ resource.SchemaRequest,
 			},
 		}
 		if isControlPlane {
+			// The platform installs one key per cluster, taken from the control plane, so only the control plane must carry one.
+			sshKey := attrs["ssh_key"].(schema.StringAttribute)
+			sshKey.Validators = []validator.String{stringvalidator.AtLeastOneOf(path.MatchRelative().AtParent().AtName("user_password"))}
+			attrs["ssh_key"] = sshKey
+			password := attrs["user_password"].(schema.StringAttribute)
+			password.Validators = []validator.String{stringvalidator.AtLeastOneOf(path.MatchRelative().AtParent().AtName("ssh_key"))}
+			attrs["user_password"] = password
 			attrs["node_count"] = schema.Int64Attribute{Required: true, MarkdownDescription: "Number of control-plane nodes: `1`, or `3` for high availability. It cannot change once the cluster exists."}
 			attrs["name"] = schema.StringAttribute{Optional: true, Computed: true, Default: stringdefault.StaticString("control-plane"), MarkdownDescription: "Name of the control-plane group."}
 			attrs["scaling_mode"] = schema.StringAttribute{Optional: true, Computed: true, Default: stringdefault.StaticString("manual"), MarkdownDescription: "Scaling mode; the control plane is always `manual`."}
@@ -165,10 +173,8 @@ func (r *mksClusterResource) Schema(_ context.Context, _ resource.SchemaRequest,
 						MarkdownDescription: "Kubernetes version, for example `1.36` (the platform resolves the latest patch) or `v1.36.4`. Changing it upgrades the cluster, or the control plane only on a controller that keeps a version per pool: the worker pools then stay where they are until their own `kubernetes_version` is set.",
 					},
 					"location": schema.StringAttribute{
-						Optional:            true,
-						Computed:            true,
-						PlanModifiers:       useState,
-						MarkdownDescription: "Datacenter the cluster is placed in. Defaults to the profile's datacenter.",
+						Required:            true,
+						MarkdownDescription: "Datacenter the cluster and all its nodes are placed in, one of the profile's datacenters.",
 					},
 					"blueprint": schema.SingleNestedAttribute{
 						Optional:      true,

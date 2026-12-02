@@ -27,7 +27,7 @@ func poolAt(name string, version string) string {
 	if version == "" {
 		return pool(name, 1)
 	}
-	return fmt.Sprintf(`{ name = %q, node_count = 1, sku_name = "bmaas-test-1", sku_type = "BMAAS", os_image = "ubuntu-26", kubernetes_version = %q }`, name, version)
+	return fmt.Sprintf(`{ name = %q, node_count = 1, sku_name = "bmaas-test-1", sku_type = "BMAAS", os_image = "ubuntu-26", network = { vpc = "vpc-a", subnet = "sub-0" }, kubernetes_version = %q }`, name, version)
 }
 
 func versionedPoolsConfig(url, clusterVersion string, pools ...string) string {

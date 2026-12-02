@@ -82,12 +82,14 @@ resource "gpupaas_kubernetes_cluster" "c" {
   spec = {
     profile_name       = "mks-oneclick-1"
     kubernetes_version = %q
+    location           = "default-dc"
     control_plane = {
       node_count = 1
       sku_name   = "bmaas-test-1"
       sku_type   = "BMAAS"
       os_image   = "ubuntu-26"
       ssh_key    = "mine"
+      network    = { vpc = "vpc-a", subnet = "sub-0" }
     }
 %s
   }
@@ -97,7 +99,7 @@ resource "gpupaas_kubernetes_cluster" "c" {
 }
 
 func pool(name string, count int) string {
-	return fmt.Sprintf(`{ name = %q, node_count = %d, sku_name = "bmaas-test-1", sku_type = "BMAAS", os_image = "ubuntu-26" }`, name, count)
+	return fmt.Sprintf(`{ name = %q, node_count = %d, sku_name = "bmaas-test-1", sku_type = "BMAAS", os_image = "ubuntu-26", ssh_key = "mine", network = { vpc = "vpc-a", subnet = "sub-0" } }`, name, count)
 }
 
 func checkCluster(srv *clusterapi.Server, check func(*apiv1.MKSCluster) error) resource.TestCheckFunc {
@@ -314,7 +316,8 @@ resource "gpupaas_kubernetes_cluster" "c" {
   spec = {
     profile_name       = "mks-oneclick-1"
     kubernetes_version = "1.36"
-    control_plane      = { node_count = 1 }
+    location           = "default-dc"
+    control_plane      = { node_count = 1, sku_name = "bmaas-test-1", os_image = "ubuntu-26", user_password = "Passw0rd!x", network = { vpc = "vpc-a", subnet = "sub-0" } }
   }
 }
 `, testProject)
@@ -331,12 +334,11 @@ resource "gpupaas_kubernetes_cluster" "c" {
 			Check: resource.ComposeAggregateTestCheckFunc(
 				resource.TestCheckResourceAttr(mksAddr, "id", "system-catalog/c1"),
 				resource.TestCheckResourceAttr(mksAddr, "status.phase", "running"),
-				// Nothing was configured for the SKU: the profile defaults apply and stay out of the plan.
-				resource.TestCheckNoResourceAttr(mksAddr, "spec.control_plane.sku_name"),
+				resource.TestCheckResourceAttr(mksAddr, "spec.control_plane.sku_name", "bmaas-test-1"),
 				func(_ *terraform.State) error {
 					c := srv.Cluster(testProject, "", "c1")
 					if c == nil || c.Spec.ControlPlane.SKUName != "bmaas-test-1" || c.Spec.ControlPlane.OSImage != "ubuntu-26" {
-						return fmt.Errorf("profile defaults were not applied: %#v", c)
+						return fmt.Errorf("the SKU and image were not sent: %#v", c)
 					}
 					return nil
 				},
@@ -362,11 +364,11 @@ func TestAccMKSCluster_planTimeValidation(t *testing.T) {
 		{"sku typo", strings.Replace(clusterConfig(srv.URL, "1.36", "", ""), `"bmaas-test-1"`, `"bmaas-test-2"`, 1), `Did you mean "bmaas-test-1"?`},
 		{"image", strings.Replace(clusterConfig(srv.URL, "1.36", "", ""), `"ubuntu-26"`, `"ubuntu-99"`, 1), `allows these image values: ubuntu-26`},
 		{"sku type", strings.Replace(clusterConfig(srv.URL, "1.36", "", ""), `"BMAAS"`, `"VMAAS"`, 1), `SKU type values: BMAAS`},
-		{"location", clusterConfig(srv.URL, "1.36", `    location = "mars-dc"`, ""), `allows these datacenter values: default-dc; got "mars-dc"`},
+		{"location", strings.Replace(clusterConfig(srv.URL, "1.36", "", ""), `"default-dc"`, `"mars-dc"`, 1), `allows these datacenter values: default-dc; got "mars-dc"`},
 		{"cni", clusterConfig(srv.URL, "1.36", `    networking = { cni_name = "Cilium" }`, ""), `supports Calico 3.32.2`},
 		{"duplicate pool", clusterConfig(srv.URL, "1.36", "    worker_pools = ["+pool("a", 1)+", "+pool("a", 2)+"]", ""), `Worker pool "a" is defined twice`},
 		{"empty control plane", strings.Replace(clusterConfig(srv.URL, "1.36", "", ""), "node_count = 1", "node_count = 0", 1), `at least one control-plane node`},
-		{"worker sku", clusterConfig(srv.URL, "1.36", `    worker_pools = [{ name = "w", node_count = 1, sku_name = "nope" }]`, ""), `Profile "mks-oneclick-1" allows these SKU values`},
+		{"worker sku", clusterConfig(srv.URL, "1.36", `    worker_pools = [{ name = "w", node_count = 1, sku_name = "nope", os_image = "ubuntu-26", network = { vpc = "vpc-a", subnet = "sub-0" } }]`, ""), `Profile "mks-oneclick-1" allows these SKU values`},
 	}
 	var steps []resource.TestStep
 	for _, c := range cases {
@@ -539,34 +541,6 @@ func TestAccMKSCluster_missingSSHKeyIsReportedByTheAPIAndCleanedUp(t *testing.T)
 		Steps: []resource.TestStep{{
 			Config:      clusterConfig(srv.URL, "1.36", "", ""), // uses ssh_key = "mine"
 			ExpectError: errRe(`SSH key "mine" doesn't exist`),
-		}},
-	})
-}
-
-func TestAccMKSCluster_profileDefaultSSHKeyIsOnlyUsedWhenItExists(t *testing.T) {
-	// The profile's default key "mine" does not exist in this workspace, so none is sent.
-	srv, _ := newMKSMock(t, clusterapi.Options{SSHKeys: []string{"other"}})
-	cfg := providerBlock(srv.URL) + fmt.Sprintf(`
-resource "gpupaas_kubernetes_cluster" "c" {
-  metadata = { name = "c1", project = %q, workspace = %q }
-  spec = {
-    profile_name       = "mks-oneclick-1"
-    kubernetes_version = "1.36"
-    control_plane      = { node_count = 1 }
-  }
-}
-`, testProject, mksWorkspace)
-	resource.Test(t, resource.TestCase{
-		ProtoV6ProviderFactories: protoFactories(),
-		CheckDestroy:             checkMKSGone(srv),
-		Steps: []resource.TestStep{{
-			Config: cfg,
-			Check: checkCluster(srv, func(c *apiv1.MKSCluster) error {
-				if c.Spec.ControlPlane.SSHKey != "" {
-					return fmt.Errorf("a key that does not exist was sent: %q", c.Spec.ControlPlane.SSHKey)
-				}
-				return nil
-			}),
 		}},
 	})
 }

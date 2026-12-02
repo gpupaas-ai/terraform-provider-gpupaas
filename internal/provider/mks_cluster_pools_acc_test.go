@@ -39,6 +39,12 @@ func poolsConfig(url, version, cpExtra, pools string) string {
 // anything to put before the resource (before).
 func poolsConfigWith(url, version, cpExtra, pools, specExtra, extra string) string {
 	spec := specExtra
+	if !strings.Contains(specExtra, "location") {
+		spec = "    location           = \"default-dc\"\n" + spec
+	}
+	if !strings.Contains(cpExtra, "network") {
+		cpExtra += "\n" + cpNetwork
+	}
 	if pools != "" {
 		spec += "\n    worker_pools = [" + pools + "]"
 	}
@@ -235,13 +241,14 @@ func TestAccMKSCluster_perPoolSettings(t *testing.T) {
 }
 
 // Controllers that take the network per pool refuse a pool without one: the API error names the pool.
-func TestAccMKSCluster_poolWithoutNetworkIsRefusedByAStrictController(t *testing.T) {
+func TestAccMKSCluster_poolWithoutNetworkIsRefusedAtPlanTime(t *testing.T) {
 	srv := newPoolsMock(t, clusterapi.Options{})
 	resource.Test(t, resource.TestCase{
 		ProtoV6ProviderFactories: protoFactories(),
 		Steps: []resource.TestStep{{
-			Config:      poolsConfig(srv.URL, "1.35", "", ""),
-			ExpectError: errRe("Select a VPC and a subnet for this pool"),
+			Config:      poolsConfig(srv.URL, "1.35", "", `{ name = "p", node_count = 1, sku_name = "bmaas-test-1", os_image = "ubuntu-26" }`),
+			PlanOnly:    true,
+			ExpectError: errRe(`attribute "network" is required`),
 		}},
 	})
 }
