@@ -187,6 +187,7 @@ func (r *vmResource) Schema(_ context.Context, _ resource.SchemaRequest, resp *r
 					},
 				},
 			},
+			"redeploy_trigger": redeployTriggerAttribute("VM"),
 			"desired_action": schema.StringAttribute{
 				Optional: true,
 				MarkdownDescription: "A power action to run on the VM: `start`, `stop` or `reboot`. " +
@@ -452,7 +453,11 @@ func (r *vmResource) Update(ctx context.Context, req resource.UpdateRequest, res
 	// fails, the action must still show as pending in the next plan instead of being recorded as done.
 	interim := plan
 	interim.DesiredAction = state.DesiredAction
-	if !sameVMRequest(obj, current) {
+	// A redeploy asked for with redeploy_trigger sends the spec even when it equals what the API holds; the state keeps the
+	// previous trigger until the run has finished, so a failed redeploy shows again in the next plan.
+	redeploy := redeployRequested(plan.RedeployTrigger, state.RedeployTrigger)
+	interim.RedeployTrigger = state.RedeployTrigger
+	if redeploy || !sameVMRequest(obj, current) {
 		stored, err := machines.Update(ctx, obj, gpupaas.UpdateOptions{})
 		if err != nil {
 			handleAPIError(&resp.Diagnostics, err, "Update VM", nil)

@@ -71,6 +71,11 @@ resource "gpupaas_kubernetes_cluster" "demo" {
     # EOT
   }
 
+  # After a failed day-2 operation the plan can say "No changes", because the platform keeps the requested
+  # configuration. To send it again, set this (or change it) to any new string and apply; the same value does nothing.
+  # Do not use a value that changes on every plan, such as timestamp().
+  # redeploy_trigger = "2026-12-02T15:04:05Z"
+
   timeouts = {
     create = "60m"
     delete = "30m"

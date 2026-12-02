@@ -61,12 +61,13 @@ type vmTimeoutsModel struct {
 }
 
 type vmResourceModel struct {
-	ID            types.String     `tfsdk:"id"`
-	Metadata      MetadataModel    `tfsdk:"metadata"`
-	Spec          vmSpecModel      `tfsdk:"spec"`
-	DesiredAction types.String     `tfsdk:"desired_action"`
-	Timeouts      *vmTimeoutsModel `tfsdk:"timeouts"`
-	Status        vmStatusModel    `tfsdk:"status"`
+	ID              types.String     `tfsdk:"id"`
+	Metadata        MetadataModel    `tfsdk:"metadata"`
+	Spec            vmSpecModel      `tfsdk:"spec"`
+	DesiredAction   types.String     `tfsdk:"desired_action"`
+	RedeployTrigger types.String     `tfsdk:"redeploy_trigger"`
+	Timeouts        *vmTimeoutsModel `tfsdk:"timeouts"`
+	Status          vmStatusModel    `tfsdk:"status"`
 }
 
 func vmID(project, workspace, name string) string {

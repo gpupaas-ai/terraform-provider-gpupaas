@@ -52,12 +52,13 @@ type bareMetalTimeoutsModel struct {
 }
 
 type bareMetalResourceModel struct {
-	ID            types.String            `tfsdk:"id"`
-	Metadata      MetadataModel           `tfsdk:"metadata"`
-	Spec          bareMetalSpecModel      `tfsdk:"spec"`
-	DesiredAction types.String            `tfsdk:"desired_action"`
-	Timeouts      *bareMetalTimeoutsModel `tfsdk:"timeouts"`
-	Status        bareMetalStatusModel    `tfsdk:"status"`
+	ID              types.String            `tfsdk:"id"`
+	Metadata        MetadataModel           `tfsdk:"metadata"`
+	Spec            bareMetalSpecModel      `tfsdk:"spec"`
+	DesiredAction   types.String            `tfsdk:"desired_action"`
+	RedeployTrigger types.String            `tfsdk:"redeploy_trigger"`
+	Timeouts        *bareMetalTimeoutsModel `tfsdk:"timeouts"`
+	Status          bareMetalStatusModel    `tfsdk:"status"`
 }
 
 // sharingConfigured reports whether a sharing block was set. State decoding turns a null block

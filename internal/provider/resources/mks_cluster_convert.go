@@ -127,8 +127,9 @@ type mksResourceModel struct {
 	Spec     mksSpecModel      `tfsdk:"spec"`
 	Timeouts *mksTimeoutsModel `tfsdk:"timeouts"`
 	// ForceDestroy removes the cluster record even if its infrastructure cannot be torn down.
-	ForceDestroy types.Bool     `tfsdk:"force_destroy"`
-	Status       mksStatusModel `tfsdk:"status"`
+	ForceDestroy    types.Bool     `tfsdk:"force_destroy"`
+	RedeployTrigger types.String   `tfsdk:"redeploy_trigger"`
+	Status          mksStatusModel `tfsdk:"status"`
 }
 
 func mksClusterID(project, workspace, name string) string {
