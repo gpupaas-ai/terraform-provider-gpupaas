@@ -88,8 +88,10 @@ func (r *bareMetalResource) ModifyPlan(ctx context.Context, req resource.ModifyP
 	resp.Diagnostics.Append(req.Plan.GetAttribute(ctx, path.Root("spec").AtName("ssh_key"), &sshKey)...)
 	resp.Diagnostics.Append(req.Plan.GetAttribute(ctx, path.Root("spec").AtName("user_password"), &password)...)
 	if prior == nil && !set(sshKey) && !set(password) && !planCredentialPending(ctx, req.Plan, "ssh_key", "user_password") {
-		resp.Diagnostics.AddAttributeError(path.Root("spec"), "No way to log in",
-			"Set spec.ssh_key, spec.user_password, or both: the platform needs at least one to create the machine.")
+		resp.Diagnostics.AddAttributeError(path.Root("spec"), "Missing authentication method",
+			"Neither spec.ssh_key nor spec.user_password is set. A bare-metal instance needs at least one of them to be able to log in, "+
+				"so the platform cannot create it without one. Set spec.ssh_key (the name of an SSH key, for example ssh_key = \"my-key\"), "+
+				"spec.user_password, or both.")
 	}
 	if profile := r.readBmProfile(ctx, plan.Metadata.Project.ValueString(), plan.Spec.Type.ValueString()); profile != nil {
 		validateBareMetalAgainstProfile(plan.Spec, prior, profile, &resp.Diagnostics)
