@@ -414,6 +414,9 @@ func (r *vmResource) Read(ctx context.Context, req resource.ReadRequest, resp *r
 func (r *vmResource) Update(ctx context.Context, req resource.UpdateRequest, resp *resource.UpdateResponse) {
 	defer func() { resp.Diagnostics.Append(recordMetadataUserSet(ctx, req.Config, resp.Private)...) }()
 	defer func() { resp.Diagnostics.Append(keepPlannedNullMetadata(ctx, req.Plan, &resp.State)...) }()
+	defer func() {
+		resp.Diagnostics.Append(keepPlannedStatus(ctx, req.Plan, &resp.State, append(append([]string{}, vmStableStatus...), "public_ip")...)...)
+	}()
 	if r.pd == nil {
 		return
 	}

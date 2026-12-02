@@ -70,6 +70,7 @@ func (r *vmResource) ModifyPlan(ctx context.Context, req resource.ModifyPlanRequ
 		return
 	}
 	keepStableOnUpdate(ctx, req, resp, vmStableStatus...)
+	keepPublicIPWhenUnchanged(ctx, req, resp)
 	clearRemovedMetadata(ctx, req, resp)
 	var plan, cfg vmResourceModel
 	resp.Diagnostics.Append(decodePlan(ctx, req.Plan, &plan)...)

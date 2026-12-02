@@ -4,12 +4,14 @@ import (
 	"context"
 	"fmt"
 	"math"
+	"reflect"
 	"regexp"
 	"strconv"
 	"strings"
 
 	gpupaas "github.com/gpupaas-ai/gpupaas-go"
 	apiv1 "github.com/gpupaas-ai/gpupaas-go/apis/v1alpha1"
+	"github.com/hashicorp/terraform-plugin-framework/attr"
 	"github.com/hashicorp/terraform-plugin-framework/diag"
 	"github.com/hashicorp/terraform-plugin-framework/path"
 	"github.com/hashicorp/terraform-plugin-framework/resource"
@@ -45,6 +47,7 @@ func (r *mksClusterResource) ModifyPlan(ctx context.Context, req resource.Modify
 		return
 	}
 	keepStableOnUpdate(ctx, req, resp, clusterStableStatus...)
+	keepClusterStatusWhenNothingDeploys(ctx, req, resp)
 	clearRemovedMetadata(ctx, req, resp)
 	keepPoolVersions(ctx, req, resp)
 	var plan mksResourceModel
@@ -668,4 +671,41 @@ func validateMKSUpgrade(plan, state mksResourceModel, diags *diag.Diagnostics) {
 	diags.AddAttributeError(path.Root("spec").AtName("kubernetes_version"), "Version not available as an upgrade",
 		fmt.Sprintf("The cluster runs %s and the platform offers an upgrade to %s only (one minor version at a time, no downgrade); got %q.",
 			firstNonEmpty(state.Status.KubernetesVersion.ValueString(), have.ValueString()), strings.Join(targets, ", "), want.ValueString()))
+}
+
+// clusterUnchangedStatus are the status attributes that stay as they are when an edit does not touch what runs on the
+// cluster: its version, the node count, the nodes and the versions it can move to. The phase, status, reason and
+// action are left unknown, because the platform reconciles the nodes after a metadata change.
+var clusterUnchangedStatus = []string{"kubernetes_version", "node_count", "nodes", "available_kubernetes_versions"}
+
+// keepClusterStatusWhenNothingDeploys keeps clusterUnchangedStatus at the state values when the planned spec equals
+// the state apart from the tags: a tags or timeouts edit deploys nothing, so listing the version and every node as
+// "known after apply" is noise.
+func keepClusterStatusWhenNothingDeploys(ctx context.Context, req resource.ModifyPlanRequest, resp *resource.ModifyPlanResponse) {
+	if req.State.Raw.IsNull() || req.Plan.Raw.IsNull() || len(resp.RequiresReplace) > 0 {
+		return
+	}
+	var plan, state mksResourceModel
+	if decodePlanKeepingUnknowns(ctx, resp.Plan, &plan).HasError() || decodeState(ctx, req.State, &state).HasError() {
+		return
+	}
+	plan.Spec.Tags = state.Spec.Tags
+	if !reflect.DeepEqual(plan.Spec, state.Spec) {
+		return
+	}
+	var status types.Object
+	if resp.Plan.GetAttribute(ctx, path.Root("status"), &status).HasError() || status.IsUnknown() || status.IsNull() {
+		return
+	}
+	for _, name := range clusterUnchangedStatus {
+		p := path.Root("status").AtName(name)
+		var planned, prior attr.Value
+		if resp.Plan.GetAttribute(ctx, p, &planned).HasError() || planned == nil || !planned.IsUnknown() {
+			continue
+		}
+		if req.State.GetAttribute(ctx, p, &prior).HasError() || prior == nil || prior.IsNull() || prior.IsUnknown() {
+			continue
+		}
+		resp.Diagnostics.Append(resp.Plan.SetAttribute(ctx, p, prior)...)
+	}
 }
