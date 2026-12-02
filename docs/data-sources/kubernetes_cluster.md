@@ -133,6 +133,7 @@ Read-Only:
 - `blueprint` (Attributes) (see [below for nested schema](#nestedatt--spec--blueprint))
 - `contract_term` (String)
 - `control_plane` (Attributes) (see [below for nested schema](#nestedatt--spec--control_plane))
+- `extra_cloud_init` (String, Sensitive) Cloud-init user data added to the bootstrap of every node of the cluster.
 - `kubernetes_version` (String)
 - `location` (String)
 - `networking` (Attributes) (see [below for nested schema](#nestedatt--spec--networking))

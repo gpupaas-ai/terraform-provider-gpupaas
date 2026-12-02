@@ -62,6 +62,11 @@ resource "gpupaas_kubernetes_cluster" "demo" {
 
     # Tags are edited in place, without redeploying the cluster; tags set elsewhere are left alone.
     tags = { team = "platform" }
+
+    # Optional user data for every node of the cluster (one value for the whole cluster, sensitive). The API takes it
+    # base64-encoded and the provider sends it as written, so encode it here. init.sh holds only the shell commands:
+    # no "#!/bin/bash" line, the platform adds it, and one of your own makes the user data fail (the plan refuses it).
+    # extra_cloud_init = base64encode(file("init.sh"))
   }
 
   timeouts = {

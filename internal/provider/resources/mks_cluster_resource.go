@@ -19,6 +19,7 @@ import (
 	"github.com/hashicorp/terraform-plugin-framework/resource/schema/planmodifier"
 	"github.com/hashicorp/terraform-plugin-framework/resource/schema/stringdefault"
 	"github.com/hashicorp/terraform-plugin-framework/resource/schema/stringplanmodifier"
+	"github.com/hashicorp/terraform-plugin-framework/schema/validator"
 	"github.com/hashicorp/terraform-plugin-framework/types"
 
 	"github.com/gpupaas-ai/terraform-provider-gpupaas/internal/client"
@@ -204,6 +205,17 @@ func (r *mksClusterResource) Schema(_ context.Context, _ resource.SchemaRequest,
 						NestedObject:        schema.NestedAttributeObject{Attributes: groupAttrs(false)},
 					},
 					"tags": schema.MapAttribute{Optional: true, ElementType: types.StringType, MarkdownDescription: "Tags for the cluster."},
+					"extra_cloud_init": schema.StringAttribute{
+						Optional:   true,
+						Sensitive:  true,
+						Validators: []validator.String{base64Validator{what: "spec.extra_cloud_init"}, noShebangValidator{what: "spec.extra_cloud_init"}},
+						MarkdownDescription: "Shell commands run when each node of the cluster is bootstrapped, **base64-encoded**: the API takes it encoded and the provider sends it as written. " +
+							"Encode it in the configuration, for example `base64encode(file(\"init.sh\"))`; a value that is not valid base64 fails the plan. " +
+							"Write only the commands, **without a shebang line** (`#!/bin/bash`): the platform adds the shebang itself and places your commands and its own command after it, so a shebang of your own makes the user data fail and the plan refuses it. " +
+							"It is a script, not a cloud-config document. " +
+							"This differs from the `user_data` of a VM or bare-metal instance, which is plain text. " +
+							"It is one value for the whole cluster: the platform has no per-node or per-pool user data. Leave it out to keep the SKU default.",
+					},
 					"contract_term": schema.StringAttribute{
 						Optional:            true,
 						Computed:            true,
