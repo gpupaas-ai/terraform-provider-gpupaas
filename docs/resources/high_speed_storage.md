@@ -3,12 +3,12 @@
 page_title: "gpupaas_high_speed_storage Resource - gpupaas"
 subcategory: ""
 description: |-
-  A high-speed storage volume (dev.envmgmt.io/v1 Storage) provisioned from a storage profile (SKU) that a platform administrator published, at project or workspace scope. Name it in the hss_storage argument of a bare-metal instance or the shared_storage argument of a virtual machine to attach it. Provisioning, a size change and deletion run asynchronously; the resource waits for them. The profile, datacenter, storage type, contract term and encryption settings are fixed at creation: changing one replaces the volume and its data. size, access_policy and sharing are applied to the existing volume.
+  A high-speed storage volume (dev.envmgmt.io/v1 Storage) provisioned from a storage profile (SKU) that a platform administrator published, at project or workspace scope. Name it in the hss_storage argument of a bare-metal instance or the shared_storage argument of a virtual machine to attach it. Provisioning, a size change and deletion run asynchronously; the resource waits for them. The profile, datacenter, storage type, contract term and encryption settings are fixed at creation: changing one replaces the volume and its data. size and access_policy are applied to the existing volume.
 ---
 
 # gpupaas_high_speed_storage (Resource)
 
-A high-speed storage volume (`dev.envmgmt.io/v1` `Storage`) provisioned from a storage profile (SKU) that a platform administrator published, at project or workspace scope. Name it in the `hss_storage` argument of a bare-metal instance or the `shared_storage` argument of a virtual machine to attach it. Provisioning, a size change and deletion run asynchronously; the resource waits for them. The profile, datacenter, storage type, contract term and encryption settings are fixed at creation: changing one replaces the volume and its data. `size`, `access_policy` and `sharing` are applied to the existing volume.
+A high-speed storage volume (`dev.envmgmt.io/v1` `Storage`) provisioned from a storage profile (SKU) that a platform administrator published, at project or workspace scope. Name it in the `hss_storage` argument of a bare-metal instance or the `shared_storage` argument of a virtual machine to attach it. Provisioning, a size change and deletion run asynchronously; the resource waits for them. The profile, datacenter, storage type, contract term and encryption settings are fixed at creation: changing one replaces the volume and its data. `size` and `access_policy` are applied to the existing volume.
 
 ## Example Usage
 
@@ -97,34 +97,8 @@ Optional:
 - `datacenter` (String) Datacenter to provision in. Unset lets the platform choose. Changing it replaces the volume.
 - `enable_encryption_at_rest` (Boolean) Encrypt the data at rest. Unset leaves it to the profile. Changing it replaces the volume.
 - `enable_encryption_in_transit` (Boolean) Encrypt the data in transit. Unset leaves it to the profile. Changing it replaces the volume.
-- `sharing` (Attributes) Resource sharing across workspaces or projects. (see [below for nested schema](#nestedatt--spec--sharing))
 - `size` (String) Requested capacity, a number in the unit the profile defines (GB unless the profile says GiB). Leave it unset for a profile with a fixed volume. A change is applied to the existing volume; if the platform does not support resizing this profile, the apply fails and the state shows the size it kept.
 - `storage_type` (String) Classification of the volume: `block`, `file` or `object`. Unset lets the platform fill it from the profile. Changing it replaces the volume.
-
-<a id="nestedatt--spec--sharing"></a>
-### Nested Schema for `spec.sharing`
-
-Required:
-
-- `share_mode` (String) Sharing mode (e.g. `ALL_WORKSPACES`, `SPECIFIC_WORKSPACES`, `SPECIFIC_PROJECTS`).
-
-Optional:
-
-- `projects` (Attributes List) Project sharing entries when `share_mode = SPECIFIC_PROJECTS`. (see [below for nested schema](#nestedatt--spec--sharing--projects))
-- `workspaces` (List of String) Workspaces shared with when `share_mode = SPECIFIC_WORKSPACES`.
-
-<a id="nestedatt--spec--sharing--projects"></a>
-### Nested Schema for `spec.sharing.projects`
-
-Required:
-
-- `name` (String)
-
-Optional:
-
-- `workspaces` (List of String)
-
-
 
 
 <a id="nestedatt--timeouts"></a>

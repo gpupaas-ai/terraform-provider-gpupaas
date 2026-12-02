@@ -21,7 +21,7 @@ import (
 	pkg "github.com/gpupaas-ai/terraform-provider-gpupaas/internal/provider"
 )
 
-var brandEnv = []string{"ENDPOINT", "API_KEY", "TOKEN", "ORGANIZATION_ID", "INSECURE", "REQUEST_TIMEOUT"}
+var brandEnv = []string{"ENDPOINT", "API_KEY", "ORGANIZATION_ID", "INSECURE", "REQUEST_TIMEOUT"}
 
 func clearBrandEnv(t *testing.T) {
 	for _, p := range []string{"GPUPAAS_", "ACME_", "CONTOSO_"} {
@@ -121,7 +121,6 @@ func TestBrandReadsOnlyItsOwnEnvironment(t *testing.T) {
 	t.Setenv("GPUPAAS_INSECURE", "false")
 	t.Setenv("ACME_ENDPOINT", "https://acme.example")
 	t.Setenv("ACME_API_KEY", "acme-key")
-	t.Setenv("ACME_TOKEN", "acme-token")
 	t.Setenv("ACME_ORGANIZATION_ID", "acme-org")
 	t.Setenv("ACME_INSECURE", "true")
 	t.Setenv("ACME_REQUEST_TIMEOUT", "45s")
@@ -151,12 +150,11 @@ func TestBrandedDefaultsAndPrecedence(t *testing.T) {
 	clearBrandEnv(t)
 	t.Setenv("GPUPAAS_API_KEY", "must-not-be-used")
 	t.Setenv("ACME_API_KEY", "acme-key")
-	t.Setenv("ACME_TOKEN", "acme-token")
 	b := brand.MustNew("acme")
 
 	cfg, errs := configure(t, b, nil)
 	if errs != "" || cfg.APIKey != "acme-key" {
-		t.Fatalf("API_KEY must be preferred over TOKEN: %q %s", cfg.APIKey, errs)
+		t.Fatalf("API_KEY must be read: %q %s", cfg.APIKey, errs)
 	}
 	if cfg.Endpoint != "https://console.gpupaas.ai" || cfg.HTTPClient == nil || cfg.HTTPClient.Transport != nil {
 		t.Fatalf("defaults: endpoint %q, http client %+v (insecure must default to false)", cfg.Endpoint, cfg.HTTPClient)
@@ -165,18 +163,9 @@ func TestBrandedDefaultsAndPrecedence(t *testing.T) {
 	if cfg.APIKey != "attr-key" || cfg.OrganizationID != "attr-org" {
 		t.Fatalf("an explicit attribute must win: %+v", cfg)
 	}
-	// token is the old name of api_key and still works.
-	cfg, errs = configure(t, b, map[string]string{"token": "old-name"})
-	if errs != "" || cfg.APIKey != "old-name" {
-		t.Fatalf("the deprecated token attribute must still set the key: %q %s", cfg.APIKey, errs)
-	}
 	// The key has no per-request user agent to set: it is the brand's default.
 	if cfg.UserAgent != "terraform-provider-acme/9.9.9" {
 		t.Fatalf("user agent %q", cfg.UserAgent)
-	}
-	// Both names at once is a mistake worth saying out loud.
-	if _, errs = configure(t, b, map[string]string{"api_key": "a", "token": "b"}); !strings.Contains(errs, "Both api_key and token are set") {
-		t.Fatalf("api_key and token together must fail: %q", errs)
 	}
 }
 

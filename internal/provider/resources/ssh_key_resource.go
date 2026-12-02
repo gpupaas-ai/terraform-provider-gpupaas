@@ -10,7 +10,6 @@ import (
 	"github.com/hashicorp/terraform-plugin-framework/path"
 	"github.com/hashicorp/terraform-plugin-framework/resource"
 	"github.com/hashicorp/terraform-plugin-framework/resource/schema"
-	"github.com/hashicorp/terraform-plugin-framework/resource/schema/objectplanmodifier"
 	"github.com/hashicorp/terraform-plugin-framework/resource/schema/planmodifier"
 	"github.com/hashicorp/terraform-plugin-framework/resource/schema/stringplanmodifier"
 	"github.com/hashicorp/terraform-plugin-framework/types"
@@ -30,8 +29,7 @@ func NewSshKeyResource() resource.Resource { return &sshKeyResource{} }
 type sshKeyResource struct{ pd *client.ProviderData }
 
 type sshKeySpecModel struct {
-	PublicKey types.String  `tfsdk:"public_key"`
-	Sharing   *SharingModel `tfsdk:"sharing"`
+	PublicKey types.String `tfsdk:"public_key"`
 }
 
 type sshKeyStatusModel struct {
@@ -51,11 +49,9 @@ func (r *sshKeyResource) Metadata(_ context.Context, req resource.MetadataReques
 }
 
 func (r *sshKeyResource) Schema(_ context.Context, _ resource.SchemaRequest, resp *resource.SchemaResponse) {
-	sharing := SharingResourceAttribute()
-	sharing.PlanModifiers = []planmodifier.Object{objectplanmodifier.RequiresReplace()}
 	resp.Schema = schema.Schema{
 		MarkdownDescription: "An SSH public key (`dev.envmgmt.io/v1` `SshKey`), at project or workspace scope. Instances (VMs, bare metal, clusters) name a key of their workspace to install it. " +
-			"Changing the public key updates the key in place, also while instances use it. Changing the name, project, workspace or sharing replaces it.",
+			"Changing the public key updates the key in place, also while instances use it. Changing the name, project or workspace replaces it.",
 		Attributes: map[string]schema.Attribute{
 			"id": schema.StringAttribute{
 				Computed:            true,
@@ -70,7 +66,6 @@ func (r *sshKeyResource) Schema(_ context.Context, _ resource.SchemaRequest, res
 						Required:            true,
 						MarkdownDescription: "The OpenSSH public key, for example the contents of `id_ed25519.pub`. Changing it updates the key in place.",
 					},
-					"sharing": sharing,
 				},
 			},
 			"status": schema.SingleNestedAttribute{
@@ -109,7 +104,7 @@ func (r *sshKeyResource) Create(ctx context.Context, req resource.CreateRequest,
 	obj := &apiv1.SshKey{
 		TypeMeta: apiv1.TypeMeta{APIVersion: apiv1.APIVersion, Kind: apiv1.KindSshKey},
 		Metadata: apiv1.ObjectMeta{Name: plan.Metadata.Name.ValueString(), Project: project, Workspace: workspace},
-		Spec:     apiv1.SshKeySpec{PublicKey: plan.Spec.PublicKey.ValueString(), Sharing: sharingToSDK(ctx, plan.Spec.Sharing, &resp.Diagnostics)},
+		Spec:     apiv1.SshKeySpec{PublicKey: plan.Spec.PublicKey.ValueString()},
 	}
 	if resp.Diagnostics.HasError() {
 		return
@@ -155,7 +150,7 @@ func (r *sshKeyResource) Update(ctx context.Context, req resource.UpdateRequest,
 	obj := &apiv1.SshKey{
 		TypeMeta: apiv1.TypeMeta{APIVersion: apiv1.APIVersion, Kind: apiv1.KindSshKey},
 		Metadata: apiv1.ObjectMeta{Name: plan.Metadata.Name.ValueString(), Project: project, Workspace: workspace},
-		Spec:     apiv1.SshKeySpec{PublicKey: plan.Spec.PublicKey.ValueString(), Sharing: sharingToSDK(ctx, plan.Spec.Sharing, &resp.Diagnostics)},
+		Spec:     apiv1.SshKeySpec{PublicKey: plan.Spec.PublicKey.ValueString()},
 	}
 	if resp.Diagnostics.HasError() {
 		return
@@ -211,11 +206,6 @@ func sshKeyModelFromServer(ctx context.Context, base sshKeyResourceModel, srv *a
 	}
 	if !set(base.Spec.PublicKey) || !samePublicKey(base.Spec.PublicKey.ValueString(), srv.Spec.PublicKey) {
 		out.Spec.PublicKey = nullableString(srv.Spec.PublicKey)
-	}
-	if isDefaultSharing(srv.Spec.Sharing) && !sharingConfigured(base.Spec.Sharing) {
-		out.Spec.Sharing = nil
-	} else {
-		out.Spec.Sharing = sharingFromSDK(ctx, srv.Spec.Sharing, base.Spec.Sharing, diags)
 	}
 	out.Status = sshKeyStatusModel{Status: nullableString(srv.Status.Status), Reason: nullableString(srv.Status.Reason)}
 	return out
