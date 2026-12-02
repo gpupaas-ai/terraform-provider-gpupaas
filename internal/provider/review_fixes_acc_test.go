@@ -15,7 +15,7 @@ import (
 // Regression tests for bugs found in review. Run them with TF_ACC=1.
 
 // A bare-metal machine whose only credential comes from another resource has an unknown password at plan time.
-// The "No way to log in" check must not read that as missing.
+// The "Missing authentication method" check must not read that as missing.
 func TestAccBareMetal_aPasswordKnownOnlyAfterApplyIsAccepted(t *testing.T) {
 	srv, _ := newBMMock(t, bmapi.Options{})
 	cfg := providerBlock(srv.URL) + fmt.Sprintf(`
