@@ -184,3 +184,33 @@ func TestAccVM_removingMetadataFromTheConfigClearsIt(t *testing.T) {
 		},
 	})
 }
+
+// RC-57827 (Deepan's retest): description = "" must stay stable. The platform drops an empty description,
+// so a read returned nothing, the state became null, and every later plan wanted to set "" again.
+func TestAccWorkspace_emptyDescriptionStaysStable(t *testing.T) {
+	srv := newDevMock(t)
+	empty := wsMetaConfig(srv.URL, `    description = ""
+`)
+	resource.Test(t, resource.TestCase{
+		ProtoV6ProviderFactories: protoFactories(),
+		Steps: []resource.TestStep{
+			{Config: wsMetaConfig(srv.URL, `    description = "first"
+`)},
+			{
+				Config: empty,
+				ConfigPlanChecks: resource.ConfigPlanChecks{
+					PreApply: []plancheck.PlanCheck{plancheck.ExpectResourceAction(wsAddr, plancheck.ResourceActionUpdate)},
+				},
+				Check: resource.TestCheckResourceAttr(wsAddr, "metadata.description", ""),
+			},
+			{
+				// Refresh reads the platform again: the plan must stay empty.
+				Config: empty,
+				ConfigPlanChecks: resource.ConfigPlanChecks{
+					PreApply: []plancheck.PlanCheck{plancheck.ExpectEmptyPlan()},
+				},
+				Check: resource.TestCheckResourceAttr(wsAddr, "metadata.description", ""),
+			},
+		},
+	})
+}
