@@ -83,6 +83,22 @@ resource "gpupaas_kubernetes_cluster" "demo" {
   }
 }
 
+# Upgrading the cluster: control plane first, then each worker pool. Controllers that keep a version per pool
+# upgrade the two independently. Always one minor version at a time, never a downgrade; a pool is never above
+# the control plane. Read the targets from status.available_kubernetes_versions (output "upgrade_targets" below).
+#
+# 1. Control plane only: raise spec.kubernetes_version. The worker pools stay where they are.
+#      spec = { kubernetes_version = "1.36", ... }                 # was "1.35"
+#
+# 2. One worker pool: set that pool's own kubernetes_version to the next minor version, to at most the
+#    control plane's version. Other pools are not touched.
+#      worker_pools = [{ name = "gpu-pool", kubernetes_version = "1.36", ... }]
+#
+# 3. The whole cluster in one apply: raise spec.kubernetes_version and set the same version on every pool.
+#
+# status.kubernetes_version shows what the control plane runs, and each worker_pools[].kubernetes_version
+# shows what that pool runs.
+
 output "kubernetes_version" {
   description = "Exact version the cluster runs."
   value       = gpupaas_kubernetes_cluster.demo.status.kubernetes_version
