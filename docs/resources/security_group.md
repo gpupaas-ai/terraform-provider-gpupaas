@@ -3,18 +3,18 @@
 page_title: "gpupaas_security_group Resource - gpupaas"
 subcategory: ""
 description: |-
-  A security group (dev.envmgmt.io/v1 SecurityGroup): the set of rules that decides which traffic may reach the instances that use it. At project or workspace scope. The platform has no update for a security group: changing any argument deletes the group and creates it again, so detach it from instances first. Name it from a VM, bare-metal machine or cluster with security_group.
+  A security group (dev.envmgmt.io/v1 SecurityGroup): the set of rules that decides which traffic may reach the instances that use it. At project or workspace scope. Changing the rules updates the group in place, also while instances use it. Changing the name, project, workspace or sharing replaces it, so detach it from instances first. Name it from a VM, bare-metal machine or cluster with security_group.
 ---
 
 # gpupaas_security_group (Resource)
 
-A security group (`dev.envmgmt.io/v1` `SecurityGroup`): the set of rules that decides which traffic may reach the instances that use it. At project or workspace scope. The platform has no update for a security group: changing any argument deletes the group and creates it again, so detach it from instances first. Name it from a VM, bare-metal machine or cluster with `security_group`.
+A security group (`dev.envmgmt.io/v1` `SecurityGroup`): the set of rules that decides which traffic may reach the instances that use it. At project or workspace scope. Changing the rules updates the group in place, also while instances use it. Changing the name, project, workspace or sharing replaces it, so detach it from instances first. Name it from a VM, bare-metal machine or cluster with `security_group`.
 
 ## Example Usage
 
 ```terraform
-# A security group in a workspace: the rules say which traffic may reach the instances that use it. The platform
-# has no update for a group: other rules replace it, so detach it from instances first.
+# A security group in a workspace: the rules say which traffic may reach the instances that use it.
+# Changing the rules updates the group in place, also while instances use it.
 resource "gpupaas_security_group" "web" {
   metadata = {
     name      = "web"
@@ -62,7 +62,7 @@ Optional:
 
 Required:
 
-- `rules` (Attributes List) The access rules. Changing a rule, or adding or removing one, replaces the group. Listing the same rules in a different order changes nothing. (see [below for nested schema](#nestedatt--spec--rules))
+- `rules` (Attributes List) The access rules. Adding, removing or changing a rule updates the group in place, also while instances use it. Listing the same rules in a different order changes nothing. (see [below for nested schema](#nestedatt--spec--rules))
 
 Optional:
 

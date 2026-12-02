@@ -3,18 +3,18 @@
 page_title: "gpupaas_ssh_key Resource - gpupaas"
 subcategory: ""
 description: |-
-  An SSH public key (dev.envmgmt.io/v1 SshKey), at project or workspace scope. Instances (VMs, bare metal, clusters) name a key of their workspace to install it. The platform has no update for a key: changing any argument deletes the key and creates it again.
+  An SSH public key (dev.envmgmt.io/v1 SshKey), at project or workspace scope. Instances (VMs, bare metal, clusters) name a key of their workspace to install it. Changing the public key updates the key in place, also while instances use it. Changing the name, project, workspace or sharing replaces it.
 ---
 
 # gpupaas_ssh_key (Resource)
 
-An SSH public key (`dev.envmgmt.io/v1` `SshKey`), at project or workspace scope. Instances (VMs, bare metal, clusters) name a key of their workspace to install it. The platform has no update for a key: changing any argument deletes the key and creates it again.
+An SSH public key (`dev.envmgmt.io/v1` `SshKey`), at project or workspace scope. Instances (VMs, bare metal, clusters) name a key of their workspace to install it. Changing the public key updates the key in place, also while instances use it. Changing the name, project, workspace or sharing replaces it.
 
 ## Example Usage
 
 ```terraform
-# An SSH key in a workspace. Instances in that workspace name it with `ssh_key`. The platform has no update
-# for a key: a new public key replaces it.
+# An SSH key in a workspace. Instances in that workspace name it with `ssh_key`. Changing the public
+# key updates the key in place, also while instances use it.
 resource "gpupaas_ssh_key" "admin" {
   metadata = {
     name      = "admin-key"
@@ -59,7 +59,7 @@ Optional:
 
 Required:
 
-- `public_key` (String) The OpenSSH public key, for example the contents of `id_ed25519.pub`. Changing it replaces the key.
+- `public_key` (String) The OpenSSH public key, for example the contents of `id_ed25519.pub`. Changing it updates the key in place.
 
 Optional:
 

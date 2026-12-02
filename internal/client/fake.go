@@ -226,6 +226,15 @@ func (s *fakeSshKeys) Create(_ context.Context, obj *apiv1.SshKey, _ gpupaas.Cre
 	return cp.DeepCopyObject().(*apiv1.SshKey), nil
 }
 
+func (s *fakeSshKeys) Update(_ context.Context, obj *apiv1.SshKey, _ gpupaas.UpdateOptions) (*apiv1.SshKey, error) {
+	cp := obj.DeepCopyObject().(*apiv1.SshKey)
+	cp.TypeMeta = apiv1.TypeMeta{APIVersion: apiv1.APIVersion, Kind: apiv1.KindSshKey}
+	cp.Metadata.Project, cp.Metadata.Workspace = s.project, s.workspace
+	cp.Status = apiv1.SshKeyStatus{Status: "success"}
+	s.f.sshKeys[s.key(cp.Metadata.Name)] = cp
+	return cp.DeepCopyObject().(*apiv1.SshKey), nil
+}
+
 func (s *fakeSshKeys) Get(_ context.Context, name string, _ gpupaas.GetOptions) (*apiv1.SshKey, error) {
 	if x, ok := s.f.sshKeys[s.key(name)]; ok {
 		return x.DeepCopyObject().(*apiv1.SshKey), nil
@@ -268,6 +277,15 @@ func (s *fakeSecurityGroups) Create(_ context.Context, obj *apiv1.SecurityGroup,
 	if _, ok := s.f.securityGroups[s.key(obj.Metadata.Name)]; ok {
 		return nil, &gpupaas.APIError{StatusCode: 409, Message: fmt.Sprintf("security group %q already exists", obj.Metadata.Name)}
 	}
+	cp := obj.DeepCopyObject().(*apiv1.SecurityGroup)
+	cp.TypeMeta = apiv1.TypeMeta{APIVersion: apiv1.APIVersion, Kind: apiv1.KindSecurityGroup}
+	cp.Metadata.Project, cp.Metadata.Workspace = s.project, s.workspace
+	cp.Status = apiv1.SecurityGroupStatus{Status: "success"}
+	s.f.securityGroups[s.key(cp.Metadata.Name)] = cp
+	return cp.DeepCopyObject().(*apiv1.SecurityGroup), nil
+}
+
+func (s *fakeSecurityGroups) Update(_ context.Context, obj *apiv1.SecurityGroup, _ gpupaas.UpdateOptions) (*apiv1.SecurityGroup, error) {
 	cp := obj.DeepCopyObject().(*apiv1.SecurityGroup)
 	cp.TypeMeta = apiv1.TypeMeta{APIVersion: apiv1.APIVersion, Kind: apiv1.KindSecurityGroup}
 	cp.Metadata.Project, cp.Metadata.Workspace = s.project, s.workspace

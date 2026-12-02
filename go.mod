@@ -3,7 +3,7 @@ module github.com/gpupaas-ai/terraform-provider-gpupaas
 go 1.24.0
 
 require (
-	github.com/gpupaas-ai/gpupaas-go v0.1.1-0.20261202092246-5f3d45955554
+	github.com/gpupaas-ai/gpupaas-go v0.1.1-0.20261202115909-dcde76c726bd
 	github.com/hashicorp/terraform-plugin-framework v1.16.1
 	github.com/hashicorp/terraform-plugin-framework-validators v0.19.0
 	github.com/hashicorp/terraform-plugin-log v0.9.0
