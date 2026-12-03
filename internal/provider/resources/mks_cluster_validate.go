@@ -690,7 +690,7 @@ func keepClusterStatusWhenNothingDeploys(ctx context.Context, req resource.Modif
 		return
 	}
 	plan.Spec.Tags = state.Spec.Tags
-	if !reflect.DeepEqual(plan.Spec, state.Spec) {
+	if !reflect.DeepEqual(plan.Spec, state.Spec) || redeployRequested(plan.RedeployTrigger, state.RedeployTrigger) {
 		return
 	}
 	var status types.Object

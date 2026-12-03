@@ -46,6 +46,11 @@ resource "gpupaas_bare_metal_instance" "demo" {
   # "power_cycle" and "power_reset" run when the value changes. Leave unset or "none" to do nothing.
   # desired_action = "stop"
 
+  # After a failed day-2 operation the plan can say "No changes", because the platform keeps the requested
+  # configuration. To send it again, set this (or change it) to any new string and apply; the same value does nothing.
+  # Do not use a value that changes on every plan, such as timestamp().
+  # redeploy_trigger = "2026-12-02T15:04:05Z"
+
   timeouts = {
     create = "60m"
     delete = "30m"
@@ -73,6 +78,7 @@ output "login_user" {
 ### Optional
 
 - `desired_action` (String) A power action to run on the machine: `start`, `stop`, `power_cycle` (force power off and back on), `power_reset` (reset the hardware power state) or `reboot`. `start` and `stop` run only when the machine is not already in that power state; the other actions run when the value changes. An action runs during an apply that changes `desired_action`; Terraform does not undo a power change made outside Terraform. If an action fails, an error leaves the previous value in the state so the next apply retries it; on create it is only a warning, so the machine is not tainted. The platform decides which actions a machine accepts: its environment template lists them (the BCM node-provision template offers `start`, `stop`, `Power cycle`, `Power reset`, `Reinstall OS` and `Replace Instance`, and refuses `reboot`). When an action is refused the error lists what is accepted. Leave unset or `none` to do nothing.
+- `redeploy_trigger` (String) Forces the bare-metal instance to be redeployed with the configuration as it is now. Set it, or change it, to any string (a timestamp such as `2026-12-02T15:04:05Z` is the usual choice): the next apply sends the full configuration to the platform again and waits for the run, even when nothing else changed. Use it after a failed day-2 operation: the platform keeps the requested configuration, so the plan shows no changes although the bare-metal instance is not what you asked for. Changing the value again does it again; the same value does nothing. Removing the attribute does not redeploy. Do not set it to a value that changes on every plan (such as `timestamp()`), which would redeploy on every apply, and do not use it while an operation is still running. It has no effect on a create.
 - `timeouts` (Attributes) Time limits as durations such as `45m`. Defaults: create 60m, update 30m, delete 30m, action 20m. (see [below for nested schema](#nestedatt--timeouts))
 
 ### Read-Only

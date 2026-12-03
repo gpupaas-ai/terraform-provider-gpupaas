@@ -224,6 +224,7 @@ func (r *mksClusterResource) Schema(_ context.Context, _ resource.SchemaRequest,
 					},
 				},
 			},
+			"redeploy_trigger": redeployTriggerAttribute("cluster"),
 			"force_destroy": schema.BoolAttribute{
 				Optional: true,
 				MarkdownDescription: "For partner-level and super administrators only (the `PARTNER_ADMIN` and `SUPER_ADMIN` roles, " +
@@ -617,7 +618,12 @@ func (r *mksClusterResource) Update(ctx context.Context, req resource.UpdateRequ
 	fillProfileDefaults(&obj.Spec, r.readClusterProfile(ctx, project, plan.Spec.ProfileName.ValueString()), r.sshKeyExists(ctx, project, workspace), &current.Spec)
 	// Tags have a route of their own that edits them in place, without a redeploy. A controller without it
 	// (404, 405, 501) gets the full update below.
-	if patch, ok := tagsOnlyPatch(obj, current); ok {
+	// A redeploy asked for with redeploy_trigger sends the full spec even when only tags changed or nothing did; the
+	// state keeps the previous trigger until the run has finished, so a failed redeploy shows again in the next plan.
+	redeploy := redeployRequested(plan.RedeployTrigger, state.RedeployTrigger)
+	interim := plan
+	interim.RedeployTrigger = state.RedeployTrigger
+	if patch, ok := tagsOnlyPatch(obj, current); ok && !redeploy {
 		stored, err := clusters.UpdateMetadata(ctx, name, patch)
 		switch {
 		case err == nil:
@@ -649,7 +655,7 @@ func (r *mksClusterResource) Update(ctx context.Context, req resource.UpdateRequ
 			return
 		}
 	}
-	if sameRequest(obj, current) {
+	if !redeploy && sameRequest(obj, current) {
 		// Only Terraform-side settings changed (timeouts, force_destroy): nothing to send, and
 		// re-applying the cluster would start a redeploy.
 		resp.Diagnostics.Append(resp.State.Set(ctx, mksClusterModelFromServer(plan, current, r.nodesOf(ctx, project, name), true))...)
@@ -660,11 +666,11 @@ func (r *mksClusterResource) Update(ctx context.Context, req resource.UpdateRequ
 		handleAPIError(&resp.Diagnostics, err, "Update mks cluster", nil)
 		return
 	}
-	resp.Diagnostics.Append(resp.State.Set(ctx, mksClusterModelFromServer(plan, stored, nil, false))...)
+	resp.Diagnostics.Append(resp.State.Set(ctx, mksClusterModelFromServer(interim, stored, nil, false))...)
 
 	done, err := typed.WaitForMKSCluster(ctx, clusters, name, typed.MKSWaitOptions{Interval: pollInterval, Done: updateDone(ctx, hiddenInstances(r.pd, project, workspace), name, obj.Spec, priorFailed, priorTrigger), Stable: mksStableRunning})
 	if done != nil {
-		resp.Diagnostics.Append(resp.State.Set(ctx, mksClusterModelFromServer(plan, done, nil, false))...)
+		resp.Diagnostics.Append(resp.State.Set(ctx, mksClusterModelFromServer(interim, done, nil, false))...)
 	}
 	if err != nil {
 		r.addMKSFailure(ctx, &resp.Diagnostics, "Cluster update failed", project, workspace, name, err)

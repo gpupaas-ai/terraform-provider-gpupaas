@@ -84,6 +84,11 @@ resource "gpupaas_kubernetes_cluster" "demo" {
     # extra_cloud_init = base64encode(file("init.sh"))
   }
 
+  # After a failed day-2 operation the plan can say "No changes", because the platform keeps the requested
+  # configuration. To send it again, set this (or change it) to any new string and apply; the same value does nothing.
+  # Do not use a value that changes on every plan, such as timestamp().
+  # redeploy_trigger = "2026-12-02T15:04:05Z"
+
   timeouts = {
     create = "60m"
     delete = "30m"
@@ -121,6 +126,7 @@ output "node_addresses" {
 ### Optional
 
 - `force_destroy` (Boolean) For partner-level and super administrators only (the `PARTNER_ADMIN` and `SUPER_ADMIN` roles, that is, users with ops-console access). Other users must leave it unset: the platform rejects a forced delete from them. Removes the cluster record even if the platform cannot tear down its infrastructure (`DELETE ...?force=true`). Set it only after checking that no machines are left behind.
+- `redeploy_trigger` (String) Forces the cluster to be redeployed with the configuration as it is now. Set it, or change it, to any string (a timestamp such as `2026-12-02T15:04:05Z` is the usual choice): the next apply sends the full configuration to the platform again and waits for the run, even when nothing else changed. Use it after a failed day-2 operation: the platform keeps the requested configuration, so the plan shows no changes although the cluster is not what you asked for. Changing the value again does it again; the same value does nothing. Removing the attribute does not redeploy. Do not set it to a value that changes on every plan (such as `timestamp()`), which would redeploy on every apply, and do not use it while an operation is still running. It has no effect on a create.
 - `timeouts` (Attributes) Time limits as durations such as `45m`. Defaults: create 60m, update 60m, delete 30m. (see [below for nested schema](#nestedatt--timeouts))
 
 ### Read-Only

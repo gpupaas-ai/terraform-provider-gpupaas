@@ -173,6 +173,7 @@ func (r *bareMetalResource) Schema(_ context.Context, _ resource.SchemaRequest, 
 					},
 				},
 			},
+			"redeploy_trigger": redeployTriggerAttribute("bare-metal instance"),
 			"desired_action": schema.StringAttribute{
 				Optional: true,
 				MarkdownDescription: "A power action to run on the machine: `start`, `stop`, `power_cycle` (force power off and back on), " +
@@ -443,7 +444,11 @@ func (r *bareMetalResource) Update(ctx context.Context, req resource.UpdateReque
 	// fails, the action must still show as pending in the next plan instead of being recorded as done.
 	interim := plan
 	interim.DesiredAction = state.DesiredAction
-	if !sameBareMetalRequest(obj, current) {
+	// A redeploy asked for with redeploy_trigger sends the spec even when it equals what the API holds; the state keeps the
+	// previous trigger until the run has finished, so a failed redeploy shows again in the next plan.
+	redeploy := redeployRequested(plan.RedeployTrigger, state.RedeployTrigger)
+	interim.RedeployTrigger = state.RedeployTrigger
+	if redeploy || !sameBareMetalRequest(obj, current) {
 		stored, err := machines.Update(ctx, obj, gpupaas.UpdateOptions{})
 		if err != nil {
 			handleAPIError(&resp.Diagnostics, err, "Update bare metal", nil)
