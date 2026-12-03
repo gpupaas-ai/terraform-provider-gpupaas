@@ -69,11 +69,6 @@ func (r *mksClusterResource) Schema(_ context.Context, _ resource.SchemaRequest,
 			"os_image":   schema.StringAttribute{Required: true, MarkdownDescription: "Operating system image, one of the profile's images. Changing it on an existing pool re-images the pool's nodes (a rolling replacement)."},
 			"sku_name":   schema.StringAttribute{Required: true, MarkdownDescription: "Compute SKU for the nodes (a bare-metal or VM profile name), one of the profile's SKUs. The GPU model and the GPU count per node come from the SKU (for a VM SKU from the preset whose name is the `sku_name`); a pool cannot choose them."},
 			"sku_type":   schema.StringAttribute{Optional: true, MarkdownDescription: "`BMAAS` (bare metal) or `VMAAS` (virtual machines). The platform stamps it from the SKU."},
-			"ssh_key": schema.StringAttribute{
-				Optional: true,
-				MarkdownDescription: "Name of an existing SSH key resource of the workspace to install on the nodes; an inline public key is not accepted. " +
-					"The platform installs one key per cluster: when pools name different keys, the control plane's key is used.",
-			},
 			"network": schema.SingleNestedAttribute{
 				Required: true,
 				MarkdownDescription: "VPC, subnet and security group of the nodes. `vpc` and `subnet` are required for every group. " +
@@ -93,21 +88,23 @@ func (r *mksClusterResource) Schema(_ context.Context, _ resource.SchemaRequest,
 				Optional:            true,
 				MarkdownDescription: "Give the nodes a public IP. The platform assigns public IPs to all worker nodes or to none, so every worker pool must carry the same value.",
 			},
-			"user_password": schema.StringAttribute{
-				Optional:  true,
-				Sensitive: true,
-				MarkdownDescription: "Login password of the nodes (alternative to `ssh_key`). The platform never returns it, so Terraform cannot detect a change made elsewhere. " +
-					"After an `import`, a configured password counts as a change and is sent on the next apply, which redeploys the cluster.",
-			},
 		}
 		if isControlPlane {
-			// The platform installs one key per cluster, taken from the control plane, so only the control plane must carry one.
-			sshKey := attrs["ssh_key"].(schema.StringAttribute)
-			sshKey.Validators = []validator.String{stringvalidator.AtLeastOneOf(path.MatchRelative().AtParent().AtName("user_password"))}
-			attrs["ssh_key"] = sshKey
-			password := attrs["user_password"].(schema.StringAttribute)
-			password.Validators = []validator.String{stringvalidator.AtLeastOneOf(path.MatchRelative().AtParent().AtName("ssh_key"))}
-			attrs["user_password"] = password
+			// The platform installs one key or password per cluster, for every node, so only the control plane
+			// carries them; a worker pool has neither attribute.
+			attrs["ssh_key"] = schema.StringAttribute{
+				Optional: true,
+				MarkdownDescription: "Name of an existing SSH key resource of the workspace to install on every node of the cluster (the control plane and all worker pools); an inline public key is not accepted. " +
+					"Set `ssh_key` or `user_password`.",
+				Validators: []validator.String{stringvalidator.AtLeastOneOf(path.MatchRelative().AtParent().AtName("user_password"))},
+			}
+			attrs["user_password"] = schema.StringAttribute{
+				Optional:  true,
+				Sensitive: true,
+				MarkdownDescription: "Login password of every node of the cluster (alternative to `ssh_key`). The platform never returns it, so Terraform cannot detect a change made elsewhere. " +
+					"After an `import`, a configured password counts as a change and is sent on the next apply, which redeploys the cluster.",
+				Validators: []validator.String{stringvalidator.AtLeastOneOf(path.MatchRelative().AtParent().AtName("ssh_key"))},
+			}
 			attrs["node_count"] = schema.Int64Attribute{Required: true, MarkdownDescription: "Number of control-plane nodes: `1`, or `3` for high availability. It cannot change once the cluster exists."}
 			attrs["name"] = schema.StringAttribute{Optional: true, Computed: true, Default: stringdefault.StaticString("control-plane"), MarkdownDescription: "Name of the control-plane group."}
 			attrs["scaling_mode"] = schema.StringAttribute{Optional: true, Computed: true, Default: stringdefault.StaticString("manual"), MarkdownDescription: "Scaling mode; the control plane is always `manual`."}

@@ -25,7 +25,7 @@ resource "gpupaas_kubernetes_cluster" "demo" {
       node_count = 1              # 1, or 3 for high availability; fixed once the cluster exists
       sku_name   = "bmaas-test-1" # one of the profile's SKUs
       os_image   = "ubuntu-26"    # one of the profile's images
-      ssh_key    = "cluster-key"  # the name of an SSH key resource, never the key itself
+      ssh_key    = "cluster-key"  # the name of an SSH key resource; installed on every node of the cluster
       # user_password = var.node_password # the alternative to ssh_key; the platform never returns it
 
       # The network is fixed once the group exists.

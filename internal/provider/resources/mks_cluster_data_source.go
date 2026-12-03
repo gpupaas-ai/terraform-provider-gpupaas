@@ -47,7 +47,6 @@ func mksDSGroupAttrs(controlPlane bool) map[string]dsschema.Attribute {
 		"os_image":     dsschema.StringAttribute{Computed: true},
 		"sku_name":     dsschema.StringAttribute{Computed: true},
 		"sku_type":     dsschema.StringAttribute{Computed: true},
-		"ssh_key":      dsschema.StringAttribute{Computed: true},
 		"node_count":   dsschema.Int64Attribute{Computed: true},
 		"scaling_mode": dsschema.StringAttribute{Computed: true},
 	}
@@ -56,8 +55,10 @@ func mksDSGroupAttrs(controlPlane bool) map[string]dsschema.Attribute {
 	}}
 	attrs["boot_disk_size_gb"] = dsschema.Int64Attribute{Computed: true}
 	attrs["assign_public_ip"] = dsschema.BoolAttribute{Computed: true}
-	attrs["user_password"] = dsschema.StringAttribute{Computed: true, Sensitive: true, MarkdownDescription: "Always null: the platform never returns a node password."}
 	if controlPlane {
+		// One key or password serves every node of the cluster, so only the control plane carries them.
+		attrs["ssh_key"] = dsschema.StringAttribute{Computed: true}
+		attrs["user_password"] = dsschema.StringAttribute{Computed: true, Sensitive: true, MarkdownDescription: "Always null: the platform never returns a node password."}
 		attrs["compute_type"] = dsschema.StringAttribute{Computed: true}
 	} else {
 		attrs["min_nodes"] = dsschema.Int64Attribute{Computed: true}
@@ -244,7 +245,7 @@ func (d *mksClusterProfileDataSource) Schema(_ context.Context, _ datasource.Sch
 			"default_pod_subnet":        dsschema.StringAttribute{Computed: true},
 			"default_service_subnet":    dsschema.StringAttribute{Computed: true},
 			"default_ssh_key":           dsschema.StringAttribute{Computed: true},
-			"expose_ssh_key_choice":     dsschema.BoolAttribute{Computed: true, MarkdownDescription: "When true, a new cluster needs a node password or an SSH key (on the control plane or on a pool), unless the SKU has a default."},
+			"expose_ssh_key_choice":     dsschema.BoolAttribute{Computed: true, MarkdownDescription: "When true, a new cluster needs a node password or an SSH key on the control plane, unless the SKU has a default."},
 			"has_default_user_password": dsschema.BoolAttribute{Computed: true, MarkdownDescription: "True when the SKU holds a default node password (the platform never shows it)."},
 			"contract_terms_months":     dsschema.ListAttribute{Computed: true, ElementType: types.Int64Type, MarkdownDescription: "Billing contract terms in months a cluster may pick."},
 			"version":                   dsschema.StringAttribute{Computed: true},

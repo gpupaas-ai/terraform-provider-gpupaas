@@ -58,11 +58,10 @@ The control plane and every worker pool take, besides the SKU, image and size:
   new pool, and fix the network once the pool exists. To use another network, add a new pool and remove the old one; the plan
   says so instead of failing during the apply.
 - `boot_disk_size_gb` (virtual-machine pools only, fixed after creation, checked against the boot disk range of the VM SKU),
-  `assign_public_ip` (the same value on every worker pool) and `user_password` (sensitive; the platform never returns it, so
-  Terraform cannot see a change made elsewhere).
-- `ssh_key`: the name of an SSH key resource, never the key itself. The platform installs one key per cluster and uses the control
-  plane's. A new cluster needs an `ssh_key` or a `user_password` (on the control plane or on any pool) when the SKU asks for one
-  (`expose_ssh_key_choice` of `gpupaas_kubernetes_sku`) and has no default.
+  and `assign_public_ip` (the same value on every worker pool).
+- `ssh_key` and `user_password` are set on the control plane only and apply to every node of the cluster; a worker pool has
+  neither. `ssh_key` is the name of an SSH key resource, never the key itself. A new cluster needs one of the two when the SKU
+  asks for it (`expose_ssh_key_choice` of `gpupaas_kubernetes_sku`) and has no default.
 - `datacenter` is optional and must equal the cluster's `location`: nodes are always placed there.
 
 Worker pools also take `labels`, `annotations`, `taints` and `scaling_mode = "automatic"` with `min_nodes` and `max_nodes`

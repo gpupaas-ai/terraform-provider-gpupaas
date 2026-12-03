@@ -89,7 +89,6 @@ func gpuPool(extra string) string {
 
 const gpuPoolSettings = `      boot_disk_size_gb = 60
       assign_public_ip  = false
-      user_password     = "s3cret-pw"
       labels            = { team = "ml" }
       taints            = [{ key = "nvidia.com/gpu", value = "true", effect = "NoSchedule" }]`
 
@@ -120,17 +119,12 @@ func TestAccMKSCluster_perPoolSettings(t *testing.T) {
 					resource.TestCheckResourceAttr(mksAddr, "spec.worker_pools.0.assign_public_ip", "false"),
 					resource.TestCheckResourceAttr(mksAddr, "spec.worker_pools.0.labels.team", "ml"),
 					resource.TestCheckResourceAttr(mksAddr, "spec.worker_pools.0.taints.0.effect", "NoSchedule"),
-					// The password is kept as configured although the API only shows "******".
-					resource.TestCheckResourceAttr(mksAddr, "spec.worker_pools.0.user_password", "s3cret-pw"),
 					// The cluster-level network is not used on this release: the pool network is.
 					resource.TestCheckResourceAttr(mksAddr, "status.available_kubernetes_versions.0", "1.36"),
 					checkCluster(srv, func(c *apiv1.MKSCluster) error {
 						w := c.Spec.WorkerPools[0]
 						if w.Network == nil || w.Network.Subnet != "sub-1" || w.BootDiskSizeGb != 60 || w.AssignPublicIP != nil && *w.AssignPublicIP {
 							return fmt.Errorf("worker pool on the API: %+v", w)
-						}
-						if got := srv.PoolPassword(testProject, mksWorkspace, "c1", "gpu"); got != "s3cret-pw" {
-							return fmt.Errorf("the password did not reach the API")
 						}
 						return nil
 					}),
@@ -140,7 +134,7 @@ func TestAccMKSCluster_perPoolSettings(t *testing.T) {
 			{
 				// Nothing changed: the plan is empty, so no write and no redeploy.
 				Config: cfg,
-				Check:  resource.ComposeAggregateTestCheckFunc(same, resource.TestCheckResourceAttr(mksAddr, "spec.worker_pools.0.user_password", "s3cret-pw")),
+				Check:  same,
 			},
 			{
 				// A change that is only Terraform's (a timeout) runs Update, which must not send the cluster
@@ -150,11 +144,10 @@ func TestAccMKSCluster_perPoolSettings(t *testing.T) {
 					same,
 					resource.TestCheckResourceAttr(mksAddr, "spec.worker_pools.0.labels.%", "1"),
 					resource.TestCheckResourceAttr(mksAddr, "spec.worker_pools.0.taints.#", "1"),
-					resource.TestCheckResourceAttr(mksAddr, "spec.worker_pools.0.user_password", "s3cret-pw"),
 				),
 			},
 			{
-				// Labels, taints and the size change in place; the password stays what it was.
+				// Labels, taints and the size change in place; the rest stays as it was.
 				Config: poolsConfig(srv.URL, "1.35", cpNetwork, strings.NewReplacer(
 					`labels            = { team = "ml" }`, `labels            = { team = "ml", tier = "gpu" }`,
 					`effect = "NoSchedule"`, `effect = "NoExecute"`,
@@ -163,36 +156,15 @@ func TestAccMKSCluster_perPoolSettings(t *testing.T) {
 					resource.TestCheckResourceAttr(mksAddr, "spec.worker_pools.0.labels.tier", "gpu"),
 					resource.TestCheckResourceAttr(mksAddr, "spec.worker_pools.0.taints.0.effect", "NoExecute"),
 					resource.TestCheckResourceAttr(mksAddr, "spec.worker_pools.0.node_count", "3"),
-					checkCluster(srv, func(c *apiv1.MKSCluster) error {
-						if got := srv.PoolPassword(testProject, mksWorkspace, "c1", "gpu"); got != "s3cret-pw" {
-							return fmt.Errorf("an update changed the stored password to %q", got)
-						}
-						return nil
-					}),
 					countPosts,
 				),
-			},
-			{
-				// A new password is sent.
-				Config: poolsConfig(srv.URL, "1.35", cpNetwork, strings.NewReplacer(
-					`labels            = { team = "ml" }`, `labels            = { team = "ml", tier = "gpu" }`,
-					`effect = "NoSchedule"`, `effect = "NoExecute"`,
-					"node_count = 2", "node_count = 3",
-					`"s3cret-pw"`, `"another-pw"`).Replace(gpuPool(gpuPoolSettings))),
-				Check: checkCluster(srv, func(*apiv1.MKSCluster) error {
-					if got := srv.PoolPassword(testProject, mksWorkspace, "c1", "gpu"); got != "another-pw" {
-						return fmt.Errorf("the new password did not reach the API")
-					}
-					return nil
-				}),
 			},
 			{
 				// Removing the labels and the taints clears them on the pool.
 				Config: poolsConfig(srv.URL, "1.35", cpNetwork, strings.NewReplacer(
 					`labels            = { team = "ml" }`, "",
 					`taints            = [{ key = "nvidia.com/gpu", value = "true", effect = "NoSchedule" }]`, "",
-					"node_count = 2", "node_count = 3",
-					`"s3cret-pw"`, `"another-pw"`).Replace(gpuPool(gpuPoolSettings))),
+					"node_count = 2", "node_count = 3").Replace(gpuPool(gpuPoolSettings))),
 				Check: checkCluster(srv, func(c *apiv1.MKSCluster) error {
 					// Ours are gone; the platform's own label and taint stay.
 					w := c.Spec.WorkerPools[0]
@@ -229,9 +201,6 @@ func TestAccMKSCluster_perPoolSettings(t *testing.T) {
 						if a[k] != v {
 							return fmt.Errorf("imported %s = %q, want %q", k, a[k], v)
 						}
-					}
-					if _, ok := a["spec.worker_pools.0.user_password"]; ok {
-						return fmt.Errorf("the import invented a password")
 					}
 					return nil
 				},

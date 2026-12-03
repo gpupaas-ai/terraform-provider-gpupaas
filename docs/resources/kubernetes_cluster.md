@@ -40,7 +40,7 @@ resource "gpupaas_kubernetes_cluster" "demo" {
       node_count = 1              # 1, or 3 for high availability; fixed once the cluster exists
       sku_name   = "bmaas-test-1" # one of the profile's SKUs
       os_image   = "ubuntu-26"    # one of the profile's images
-      ssh_key    = "cluster-key"  # the name of an SSH key resource, never the key itself
+      ssh_key    = "cluster-key"  # the name of an SSH key resource; installed on every node of the cluster
       # user_password = var.node_password # the alternative to ssh_key; the platform never returns it
 
       # The network is fixed once the group exists.
@@ -270,8 +270,8 @@ Optional:
 - `name` (String) Name of the control-plane group.
 - `scaling_mode` (String) Scaling mode; the control plane is always `manual`.
 - `sku_type` (String) `BMAAS` (bare metal) or `VMAAS` (virtual machines). The platform stamps it from the SKU.
-- `ssh_key` (String) Name of an existing SSH key resource of the workspace to install on the nodes; an inline public key is not accepted. The platform installs one key per cluster: when pools name different keys, the control plane's key is used.
-- `user_password` (String, Sensitive) Login password of the nodes (alternative to `ssh_key`). The platform never returns it, so Terraform cannot detect a change made elsewhere. After an `import`, a configured password counts as a change and is sent on the next apply, which redeploys the cluster.
+- `ssh_key` (String) Name of an existing SSH key resource of the workspace to install on every node of the cluster (the control plane and all worker pools); an inline public key is not accepted. Set `ssh_key` or `user_password`.
+- `user_password` (String, Sensitive) Login password of every node of the cluster (alternative to `ssh_key`). The platform never returns it, so Terraform cannot detect a change made elsewhere. After an `import`, a configured password counts as a change and is sent on the next apply, which redeploys the cluster.
 
 Read-Only:
 
@@ -336,9 +336,7 @@ Optional:
 - `min_nodes` (Number) Smallest size of an automatic pool. Only with `scaling_mode = "automatic"`.
 - `scaling_mode` (String) `manual` (a fixed `node_count`, the default) or `automatic` (between `min_nodes` and `max_nodes`).
 - `sku_type` (String) `BMAAS` (bare metal) or `VMAAS` (virtual machines). The platform stamps it from the SKU.
-- `ssh_key` (String) Name of an existing SSH key resource of the workspace to install on the nodes; an inline public key is not accepted. The platform installs one key per cluster: when pools name different keys, the control plane's key is used.
 - `taints` (Attributes List) Kubernetes taints of the pool's nodes. The list replaces the pool's taints. (see [below for nested schema](#nestedatt--spec--worker_pools--taints))
-- `user_password` (String, Sensitive) Login password of the nodes (alternative to `ssh_key`). The platform never returns it, so Terraform cannot detect a change made elsewhere. After an `import`, a configured password counts as a change and is sent on the next apply, which redeploys the cluster.
 
 <a id="nestedatt--spec--worker_pools--network"></a>
 ### Nested Schema for `spec.worker_pools.network`

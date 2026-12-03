@@ -213,9 +213,7 @@ Read-Only:
 - `scaling_mode` (String)
 - `sku_name` (String)
 - `sku_type` (String)
-- `ssh_key` (String)
 - `taints` (Attributes List) (see [below for nested schema](#nestedatt--spec--worker_pools--taints))
-- `user_password` (String, Sensitive) Always null: the platform never returns a node password.
 
 <a id="nestedatt--spec--worker_pools--network"></a>
 ### Nested Schema for `spec.worker_pools.network`

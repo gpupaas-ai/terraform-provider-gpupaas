@@ -102,8 +102,8 @@ func (r *mksClusterResource) ModifyPlan(ctx context.Context, req resource.Modify
 }
 
 // validateMKSNodeAccess requires a node password or an SSH key for a new cluster when the profile asks the user to
-// choose one (exposeSshKeyChoice) and has no default of its own. The platform installs one key per cluster, so the
-// control plane or any pool having one is enough. An existing cluster is not checked: its access was settled when it
+// choose one (exposeSshKeyChoice) and has no default of its own. The platform installs one key per cluster, taken from
+// the control plane, so only the control plane carries one. An existing cluster is not checked: its access was settled when it
 // was created, and the platform never returns the password.
 func validateMKSNodeAccess(plan mksResourceModel, prior *mksResourceModel, p *apiv1.MKSClusterProfile, diags *diag.Diagnostics) {
 	if prior != nil || !p.Spec.ExposeSSHKeyChoice || p.Spec.DefaultSSHKey != "" || p.Spec.DefaultUserPassword != "" {
@@ -119,13 +119,8 @@ func validateMKSNodeAccess(plan mksResourceModel, prior *mksResourceModel, p *ap
 	if has(cp.SSHKey, cp.UserPassword) {
 		return
 	}
-	for _, wp := range plan.Spec.WorkerPools {
-		if has(wp.SSHKey, wp.UserPassword) {
-			return
-		}
-	}
 	diags.AddAttributeError(path.Root("spec").AtName("control_plane"), "Node access is required",
-		fmt.Sprintf("Profile %q asks you to choose how to log in to the nodes and has no default. Set ssh_key (the name of an SSH key) or user_password on the control plane or on a worker pool.", p.Metadata.Name))
+		fmt.Sprintf("Profile %q asks you to choose how to log in to the nodes and has no default. Set ssh_key (the name of an SSH key) or user_password on the control plane; it applies to every node of the cluster.", p.Metadata.Name))
 }
 
 // readVMProfile looks a VM SKU up in the cluster's project and then in the system catalog; nil when it cannot be
@@ -335,35 +330,12 @@ func inlineKey(v string) bool {
 	return strings.ContainsAny(v, " \t\r\n") || strings.HasPrefix(v, "-----BEGIN")
 }
 
-// validateMKSSSHKeys rejects an inline public key and warns about pools that name different keys: the platform
-// installs one key per cluster and uses the control plane's.
+// validateMKSSSHKeys rejects an inline public key on the control plane: ssh_key names an SSH key resource.
 func validateMKSSSHKeys(plan mksResourceModel, diags *diag.Diagnostics) {
-	root := path.Root("spec")
-	check := func(at path.Path, key types.String) {
-		if set(key) && inlineKey(key.ValueString()) {
-			diags.AddAttributeError(at.AtName("ssh_key"), "ssh_key must be the name of an SSH key",
-				"ssh_key takes the name of an SSH key resource of the workspace; inline public keys are not accepted. Create the key with gpupaas_ssh_key and reference its name.")
-		}
-	}
-	first := ""
-	if cp := plan.Spec.ControlPlane; cp != nil {
-		check(root.AtName("control_plane"), cp.SSHKey)
-		if set(cp.SSHKey) {
-			first = cp.SSHKey.ValueString()
-		}
-	}
-	for i, wp := range plan.Spec.WorkerPools {
-		at := root.AtName("worker_pools").AtListIndex(i)
-		check(at, wp.SSHKey)
-		if !set(wp.SSHKey) || inlineKey(wp.SSHKey.ValueString()) {
-			continue
-		}
-		if first == "" {
-			first = wp.SSHKey.ValueString()
-		} else if wp.SSHKey.ValueString() != first {
-			diags.AddAttributeWarning(at.AtName("ssh_key"), "Pools name different SSH keys",
-				fmt.Sprintf("The platform installs one SSH key per cluster, and the control plane's key wins: pool %q names %q but %q is used.", wp.Name.ValueString(), wp.SSHKey.ValueString(), first))
-		}
+	cp := plan.Spec.ControlPlane
+	if cp != nil && set(cp.SSHKey) && inlineKey(cp.SSHKey.ValueString()) {
+		diags.AddAttributeError(path.Root("spec").AtName("control_plane").AtName("ssh_key"), "ssh_key must be the name of an SSH key",
+			"ssh_key takes the name of an SSH key resource of the workspace; inline public keys are not accepted. Create the key with gpupaas_ssh_key and reference its name.")
 	}
 }
 

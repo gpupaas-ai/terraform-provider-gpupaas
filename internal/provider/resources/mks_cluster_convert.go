@@ -61,7 +61,6 @@ type mksWorkerPoolModel struct {
 	OSImage     types.String `tfsdk:"os_image"`
 	SKUName     types.String `tfsdk:"sku_name"`
 	SKUType     types.String `tfsdk:"sku_type"`
-	SSHKey      types.String `tfsdk:"ssh_key"`
 	NodeCount   types.Int64  `tfsdk:"node_count"`
 	ScalingMode types.String `tfsdk:"scaling_mode"`
 	MinNodes    types.Int64  `tfsdk:"min_nodes"`
@@ -71,7 +70,6 @@ type mksWorkerPoolModel struct {
 	Network           *mksPoolNetworkModel `tfsdk:"network"`
 	BootDiskSizeGB    types.Int64          `tfsdk:"boot_disk_size_gb"`
 	AssignPublicIP    types.Bool           `tfsdk:"assign_public_ip"`
-	UserPassword      types.String         `tfsdk:"user_password"`
 	Labels            types.Map            `tfsdk:"labels"`
 	Annotations       types.Map            `tfsdk:"annotations"`
 	Taints            []mksTaintModel      `tfsdk:"taints"`
@@ -371,8 +369,8 @@ func (m mksControlPlaneModel) input() mksGroupInput {
 
 func (m mksWorkerPoolModel) input() mksGroupInput {
 	return mksGroupInput{
-		Name: m.Name, Datacenter: m.Datacenter, OSImage: m.OSImage, SKUName: m.SKUName, SKUType: m.SKUType, SSHKey: m.SSHKey,
-		ScalingMode: m.ScalingMode, UserPassword: m.UserPassword, NodeCount: m.NodeCount, MinNodes: m.MinNodes, MaxNodes: m.MaxNodes,
+		Name: m.Name, Datacenter: m.Datacenter, OSImage: m.OSImage, SKUName: m.SKUName, SKUType: m.SKUType,
+		ScalingMode: m.ScalingMode, NodeCount: m.NodeCount, MinNodes: m.MinNodes, MaxNodes: m.MaxNodes,
 		BootDiskSizeGB: m.BootDiskSizeGB, AssignPublicIP: m.AssignPublicIP, Network: m.Network, Labels: m.Labels, Annotations: m.Annotations, Taints: m.Taints,
 		KubernetesVersion: m.KubernetesVersion,
 	}
@@ -901,7 +899,6 @@ func mksClusterModelFromServer(base mksResourceModel, srv *apiv1.MKSCluster, nod
 			OSImage:           keepOrDrift(prior.OSImage, sp.OSImage, importing),
 			SKUName:           keepOrDrift(prior.SKUName, sp.SKUName, importing),
 			SKUType:           keepOrDrift(prior.SKUType, sp.SKUType, importing),
-			SSHKey:            keepOrDrift(prior.SSHKey, sp.SSHKey, importing),
 			KubernetesVersion: keepPoolVersion(prior.KubernetesVersion, sp.KubernetesVersion),
 			NodeCount:         types.Int64Value(scalingCount(&sp)),
 			ScalingMode:       scalingMode(&sp, prior.ScalingMode),
@@ -910,7 +907,6 @@ func mksClusterModelFromServer(base mksResourceModel, srv *apiv1.MKSCluster, nod
 			Network:           keepOrDriftNetwork(prior.Network, sp.Network, importing),
 			BootDiskSizeGB:    keepOrDriftInt(prior.BootDiskSizeGB, int64(sp.BootDiskSizeGb), importing),
 			AssignPublicIP:    keepOrDriftBool(prior.AssignPublicIP, sp.AssignPublicIP, importing),
-			UserPassword:      keptPassword(prior.UserPassword, importing),
 			Labels:            keepOrDriftLabels(prior.Labels, sp.Labels, importing),
 			Annotations:       keepOrDriftLabels(prior.Annotations, sp.Annotations, importing),
 			Taints:            keepOrDriftTaints(prior.Taints, sp.Taints, importing),

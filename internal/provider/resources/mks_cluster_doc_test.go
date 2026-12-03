@@ -119,32 +119,6 @@ func TestSSHKeyMustBeTheNameOfAKey(t *testing.T) {
 	}
 }
 
-func TestPoolsNamingDifferentSSHKeysWarnThatTheControlPlanesWins(t *testing.T) {
-	plan := plannedModel()
-	plan.Spec.ControlPlane.SSHKey = str("cp-key")
-	plan.Spec.WorkerPools = []mksWorkerPoolModel{
-		{Name: str("a"), SSHKey: str("cp-key"), NodeCount: types.Int64Value(1), ScalingMode: str("manual")},
-		{Name: str("b"), SSHKey: str("other"), NodeCount: types.Int64Value(1), ScalingMode: str("manual")},
-		{Name: str("c"), NodeCount: types.Int64Value(1), ScalingMode: str("manual")},
-	}
-	var d diag.Diagnostics
-	validateMKSShape(plan, &d)
-	if d.HasError() {
-		t.Fatalf("errors: %s", diagText(d, true))
-	}
-	got := diagText(d, false)
-	if !strings.Contains(got, `pool "b"`) || !strings.Contains(got, `"cp-key" is used`) || strings.Contains(got, `pool "a"`) || strings.Contains(got, `pool "c"`) {
-		t.Errorf("warnings: %q", got)
-	}
-	// Without a control-plane key the first pool's key is the cluster's.
-	plan.Spec.ControlPlane.SSHKey = types.StringNull()
-	d = nil
-	validateMKSShape(plan, &d)
-	if got := diagText(d, false); !strings.Contains(got, `pool "b"`) || !strings.Contains(got, `"cp-key" is used`) {
-		t.Errorf("warnings without a control-plane key: %q", got)
-	}
-}
-
 func asksForNodeAccess() *apiv1.MKSClusterProfile {
 	return &apiv1.MKSClusterProfile{Metadata: apiv1.ObjectMeta{Name: "prof"}, Spec: apiv1.MKSClusterProfileSpec{ExposeSSHKeyChoice: true}}
 }
@@ -158,19 +132,19 @@ func nodeAccessErrors(plan mksResourceModel, prior *mksResourceModel, p *apiv1.M
 func TestANewClusterNeedsNodeAccessWhenTheProfileAsksForIt(t *testing.T) {
 	plan := plannedModel()
 	got := nodeAccessErrors(plan, nil, asksForNodeAccess())
-	if strings.Count(got, "Node access is required") != 1 || !strings.Contains(got, "control plane or on a worker pool") {
+	if strings.Count(got, "Node access is required") != 1 || !strings.Contains(got, "on the control plane") {
 		t.Fatalf("create without access: %q", got)
 	}
-	// The platform installs one key per cluster: a password or a key on the control plane, or on any pool, is enough.
+	// The platform installs one key per cluster, from the control plane.
 	cp := plannedModel()
 	cp.Spec.ControlPlane.UserPassword = str("pw")
 	if got := nodeAccessErrors(cp, nil, asksForNodeAccess()); got != "" {
 		t.Errorf("password on the control plane: %q", got)
 	}
-	pool := plannedModel()
-	pool.Spec.WorkerPools[0].SSHKey = str("mine")
-	if got := nodeAccessErrors(pool, nil, asksForNodeAccess()); got != "" {
-		t.Errorf("key on a pool: %q", got)
+	key := plannedModel()
+	key.Spec.ControlPlane.SSHKey = str("mine")
+	if got := nodeAccessErrors(key, nil, asksForNodeAccess()); got != "" {
+		t.Errorf("key on the control plane: %q", got)
 	}
 	// A value known only after apply is not judged, nor is a control plane that is unknown as a whole.
 	unknown := plannedModel()
