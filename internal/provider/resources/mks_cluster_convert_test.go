@@ -41,7 +41,7 @@ func plannedModel() mksResourceModel {
 		Spec: mksSpecModel{
 			ProfileName:       str("prof"),
 			KubernetesVersion: str("1.36"),
-			ControlPlane:      &mksControlPlaneModel{Name: str("control-plane"), NodeCount: types.Int64Value(1), ScalingMode: str("manual"), SKUName: str("bm-1")},
+			ControlPlane:      &mksControlPlaneModel{Labels: types.MapNull(types.StringType), Annotations: types.MapNull(types.StringType), Name: str("control-plane"), NodeCount: types.Int64Value(1), ScalingMode: str("manual"), SKUName: str("bm-1")},
 			WorkerPools:       []mksWorkerPoolModel{{Name: str("a"), NodeCount: types.Int64Value(3), ScalingMode: str("manual")}},
 			Tags:              types.MapNull(types.StringType),
 		},
@@ -399,7 +399,7 @@ func TestUnchangedLiveShapedClusterIsNotReapplied(t *testing.T) {
 			KubernetesVersion: str("1.36"),
 			Location:          str("default-dc"), // carried from state
 			// Name and scaling mode have schema defaults, so the plan always holds them.
-			ControlPlane: &mksControlPlaneModel{Name: str("control-plane"), NodeCount: types.Int64Value(1), ScalingMode: str("manual"), SSHKey: str("mine")},
+			ControlPlane: &mksControlPlaneModel{Labels: types.MapNull(types.StringType), Annotations: types.MapNull(types.StringType), Name: str("control-plane"), NodeCount: types.Int64Value(1), ScalingMode: str("manual"), SSHKey: str("mine")},
 			Tags:         types.MapNull(types.StringType),
 		},
 	}

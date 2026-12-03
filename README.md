@@ -42,8 +42,8 @@ resources too.
 | Resource                      | Scope                | Notes                                                        |
 |-------------------------------|----------------------|--------------------------------------------------------------|
 | `gpupaas_workspace`           | Project              | Partition of a project that holds instances, keys and groups. Metadata only |
-| `gpupaas_ssh_key`             | Project or Workspace | Public key an instance installs. No update: a new key replaces it |
-| `gpupaas_security_group`      | Project or Workspace | Access rules for instances. No update: other rules replace it |
+| `gpupaas_ssh_key`             | Project or Workspace | Public key an instance installs. Changing the public key updates it in place |
+| `gpupaas_security_group`      | Project or Workspace | Access rules for instances. Changing the rules updates the group in place |
 | `gpupaas_high_speed_storage`  | Project or Workspace | High-speed volume (shared filesystem, block) from a storage SKU; waits until it is provisioned; resize in place |
 | `gpupaas_object_storage`      | Project or Workspace | Object storage bucket from a storage SKU; S3 details in `status.output` (no instance argument attaches it yet) |
 | `gpupaas_virtual_machine`     | Project or Workspace | Virtual machine from a VM SKU; power actions; waits until it runs |
@@ -59,6 +59,10 @@ The control plane and every worker pool take, besides the SKU, image and size:
   says so instead of failing during the apply.
 - `boot_disk_size_gb` (virtual-machine pools only, fixed after creation, checked against the boot disk range of the VM SKU),
   and `assign_public_ip` (the same value on every worker pool).
+- The control plane also takes `labels`, `annotations` and `taints` (as a pool does), `dedicated` (no workloads on the control
+  plane; the cluster then needs at least one worker pool) and `component_overrides` (extra arguments and volumes of the
+  kube-apiserver, kube-controller-manager and kube-scheduler). `spec.kubelet.extra_args` sets extra kubelet arguments for
+  every node. Values set outside Terraform (in the console) are kept.
 - `ssh_key` and `user_password` are set on the control plane only and apply to every node of the cluster; a worker pool has
   neither. `ssh_key` is the name of an SSH key resource, never the key itself. A new cluster needs one of the two when the SKU
   asks for it (`expose_ssh_key_choice` of `gpupaas_kubernetes_sku`) and has no default.
@@ -232,7 +236,8 @@ resource "gpupaas_virtual_machine" "demo" {
 }
 ```
 
-See [`examples/`](examples/) for complete configurations of the three resources and every data source.
+See [`examples/vm-with-workspace/`](examples/vm-with-workspace/main.tf) for a stack you can apply as it is (workspace, SSH key,
+security group and VM), and [`examples/`](examples/) for one configuration per resource and data source.
 
 ## Import
 

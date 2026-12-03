@@ -90,6 +90,13 @@ func (r *mksClusterResource) ModifyPlan(ctx context.Context, req resource.Modify
 	if resp.Diagnostics.HasError() {
 		return
 	}
+	// The pools may be unknown until apply: do not judge a list that is not known yet.
+	if !planListPending(ctx, req.Plan, "spec", "worker_pools") {
+		validateMKSDedicated(plan, &resp.Diagnostics)
+	}
+	if resp.Diagnostics.HasError() {
+		return
+	}
 	if profile := r.readClusterProfile(ctx, plan.Metadata.Project.ValueString(), plan.Spec.ProfileName.ValueString()); profile != nil {
 		validateMKSAgainstProfileWithPrior(plan, prior, profile, &resp.Diagnostics)
 		// The pools may carry the login and are decoded as null when the list is only known after apply: do not
@@ -121,6 +128,18 @@ func validateMKSNodeAccess(plan mksResourceModel, prior *mksResourceModel, p *ap
 	}
 	diags.AddAttributeError(path.Root("spec").AtName("control_plane"), "Node access is required",
 		fmt.Sprintf("Profile %q asks you to choose how to log in to the nodes and has no default. Set ssh_key (the name of an SSH key) or user_password on the control plane; it applies to every node of the cluster.", p.Metadata.Name))
+}
+
+// validateMKSDedicated: a dedicated control plane runs no workloads, so a cluster that asks for one needs a worker pool.
+func validateMKSDedicated(plan mksResourceModel, diags *diag.Diagnostics) {
+	cp := plan.Spec.ControlPlane
+	if cp == nil || cp.Dedicated.IsUnknown() || cp.Dedicated.IsNull() || !cp.Dedicated.ValueBool() {
+		return
+	}
+	if len(plan.Spec.WorkerPools) == 0 {
+		diags.AddAttributeError(path.Root("spec").AtName("control_plane").AtName("dedicated"), "A dedicated control plane needs a worker pool",
+			"spec.control_plane.dedicated is true, so no workload runs on the control plane. Add at least one entry to spec.worker_pools, or set dedicated to false.")
+	}
 }
 
 // readVMProfile looks a VM SKU up in the cluster's project and then in the system catalog; nil when it cannot be
@@ -662,7 +681,7 @@ func keepClusterStatusWhenNothingDeploys(ctx context.Context, req resource.Modif
 		return
 	}
 	plan.Spec.Tags = state.Spec.Tags
-	if !reflect.DeepEqual(plan.Spec, state.Spec) || redeployRequested(plan.RedeployTrigger, state.RedeployTrigger) {
+	if !reflect.DeepEqual(canonSpec(plan.Spec), canonSpec(state.Spec)) || redeployRequested(plan.RedeployTrigger, state.RedeployTrigger) {
 		return
 	}
 	var status types.Object

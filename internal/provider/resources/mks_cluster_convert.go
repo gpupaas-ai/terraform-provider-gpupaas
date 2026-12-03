@@ -53,6 +53,28 @@ type mksControlPlaneModel struct {
 	BootDiskSizeGB types.Int64          `tfsdk:"boot_disk_size_gb"`
 	AssignPublicIP types.Bool           `tfsdk:"assign_public_ip"`
 	UserPassword   types.String         `tfsdk:"user_password"`
+	Dedicated      types.Bool           `tfsdk:"dedicated"`
+	Labels         types.Map            `tfsdk:"labels"`
+	Annotations    types.Map            `tfsdk:"annotations"`
+	Taints         []mksTaintModel      `tfsdk:"taints"`
+	// ComponentOverrides customizes the control-plane components (kube-apiserver and the others).
+	ComponentOverrides *mksComponentOverridesModel `tfsdk:"component_overrides"`
+}
+
+type mksComponentOverrideModel struct {
+	ExtraArgs         types.Map    `tfsdk:"extra_args"`
+	ExtraVolumes      types.String `tfsdk:"extra_volumes"`
+	ExtraVolumeMounts types.String `tfsdk:"extra_volume_mounts"`
+}
+
+type mksComponentOverridesModel struct {
+	KubeAPIServer         *mksComponentOverrideModel `tfsdk:"kube_apiserver"`
+	KubeControllerManager *mksComponentOverrideModel `tfsdk:"kube_controller_manager"`
+	KubeScheduler         *mksComponentOverrideModel `tfsdk:"kube_scheduler"`
+}
+
+type mksKubeletModel struct {
+	ExtraArgs types.Map `tfsdk:"extra_args"`
 }
 
 type mksWorkerPoolModel struct {
@@ -86,6 +108,7 @@ type mksSpecModel struct {
 	Tags              types.Map             `tfsdk:"tags"`
 	ContractTerm      types.String          `tfsdk:"contract_term"`
 	ExtraCloudInit    types.String          `tfsdk:"extra_cloud_init"`
+	Kubelet           *mksKubeletModel      `tfsdk:"kubelet"`
 }
 
 type mksNodeModel struct {
@@ -280,7 +303,11 @@ func buildMKSClusterAfter(plan mksResourceModel, current *apiv1.MKSCluster, prio
 	priorPools := map[string]mksGroupInput{}
 	if prior != nil {
 		for _, wp := range prior.WorkerPools {
-			priorPools[wp.Name.ValueString()] = wp.input()
+			in := wp.input()
+			if prior.ControlPlane != nil {
+				in = withClusterCredentials(in, prior.ControlPlane)
+			}
+			priorPools[wp.Name.ValueString()] = in
 		}
 	}
 	for _, wp := range p.WorkerPools {
@@ -289,7 +316,11 @@ func buildMKSClusterAfter(plan mksResourceModel, current *apiv1.MKSCluster, prio
 		if in, ok := priorPools[wp.Name.ValueString()]; ok {
 			before = &in
 		}
-		pools = append(pools, overlayNodeGroup(base, wp.input(), before))
+		in := wp.input()
+		if p.ControlPlane != nil {
+			in = withClusterCredentials(in, p.ControlPlane)
+		}
+		pools = append(pools, overlayNodeGroup(base, in, before))
 	}
 	spec.WorkerPools = pools
 	// Tags the user manages replace the ones they managed before; tags set elsewhere (the console) are kept.
@@ -314,6 +345,11 @@ func buildMKSClusterAfter(plan mksResourceModel, current *apiv1.MKSCluster, prio
 	case priorState != nil && set(priorState.Spec.ExtraCloudInit):
 		spec.ExtraCloudInit = ""
 	}
+	var priorKubelet *mksKubeletModel
+	if priorState != nil {
+		priorKubelet = priorState.Spec.Kubelet
+	}
+	spec.Kubelet = overlayKubelet(spec.Kubelet, p.Kubelet, priorKubelet)
 	if set(p.ContractTerm) {
 		billing := apiv1.MKSBilling{Variables: map[string]string{}}
 		if spec.Billing != nil {
@@ -356,15 +392,28 @@ type mksGroupInput struct {
 	Network                                       *mksPoolNetworkModel
 	Labels, Annotations                           types.Map
 	Taints                                        []mksTaintModel
+	// Control plane only.
+	Dedicated          types.Bool
+	ComponentOverrides *mksComponentOverridesModel
 }
 
 func (m mksControlPlaneModel) input() mksGroupInput {
 	return mksGroupInput{
 		Name: m.Name, Datacenter: m.Datacenter, OSImage: m.OSImage, SKUName: m.SKUName, SKUType: m.SKUType, SSHKey: m.SSHKey,
 		ScalingMode: m.ScalingMode, UserPassword: m.UserPassword, NodeCount: m.NodeCount, BootDiskSizeGB: m.BootDiskSizeGB,
-		AssignPublicIP: m.AssignPublicIP, Network: m.Network, Labels: types.MapNull(types.StringType), Annotations: types.MapNull(types.StringType),
+		AssignPublicIP: m.AssignPublicIP, Network: m.Network, Labels: m.Labels, Annotations: m.Annotations, Taints: m.Taints,
 		MinNodes: types.Int64Null(), MaxNodes: types.Int64Null(),
+		Dedicated: m.Dedicated, ComponentOverrides: m.ComponentOverrides,
 	}
+}
+
+// withClusterCredentials gives a worker pool's input the cluster's login: the platform installs one ssh key or
+// password for every node, and the create payload carries it on each group (the console enters it once and
+// applies it to every pool). The schema has it on the control plane only, so the request copies it to the pools.
+func withClusterCredentials(in mksGroupInput, cp *mksControlPlaneModel) mksGroupInput {
+	in.SSHKey = cp.SSHKey
+	in.UserPassword = cp.UserPassword
+	return in
 }
 
 func (m mksWorkerPoolModel) input() mksGroupInput {
@@ -501,7 +550,203 @@ func overlayNodeGroup(base apiv1.MKSNodeGroup, in mksGroupInput, before *mksGrou
 	case before != nil && before.Taints != nil:
 		g.Taints = mergeManagedTaints(g.Taints, priorTaints, nil)
 	}
+	// Control plane only: a flag the user set stays as set; removing it from the configuration leaves the platform's value.
+	if !in.Dedicated.IsNull() && !in.Dedicated.IsUnknown() {
+		v := in.Dedicated.ValueBool()
+		g.Dedicated = &v
+	}
+	var priorOverrides *mksComponentOverridesModel
+	if before != nil {
+		priorOverrides = before.ComponentOverrides
+	}
+	g.ComponentOverrides = overlayComponentOverrides(g.ComponentOverrides, in.ComponentOverrides, priorOverrides)
 	return g
+}
+
+// canonOverride returns nil for a component override with nothing set. The state decodes an absent object as one whose
+// attributes are all null (decodeState), the plan as nil: both mean "not configured".
+func canonOverride(m *mksComponentOverrideModel) *mksComponentOverrideModel {
+	if m == nil || (m.ExtraArgs.IsNull() && m.ExtraVolumes.IsNull() && m.ExtraVolumeMounts.IsNull()) {
+		return nil
+	}
+	return m
+}
+
+// canonOverrides is canonOverride for the whole component_overrides object.
+func canonOverrides(m *mksComponentOverridesModel) *mksComponentOverridesModel {
+	if m == nil {
+		return nil
+	}
+	out := &mksComponentOverridesModel{KubeAPIServer: canonOverride(m.KubeAPIServer), KubeControllerManager: canonOverride(m.KubeControllerManager), KubeScheduler: canonOverride(m.KubeScheduler)}
+	if out.KubeAPIServer == nil && out.KubeControllerManager == nil && out.KubeScheduler == nil {
+		return nil
+	}
+	return out
+}
+
+// canonKubelet returns nil for a kubelet block with nothing set.
+func canonKubelet(k *mksKubeletModel) *mksKubeletModel {
+	if k == nil || k.ExtraArgs.IsNull() {
+		return nil
+	}
+	return k
+}
+
+// canonSpec returns the spec with absent blocks as nil, so a plan and a state compare equal.
+func canonSpec(s mksSpecModel) mksSpecModel {
+	s.Kubelet = canonKubelet(s.Kubelet)
+	if s.ControlPlane != nil {
+		cp := *s.ControlPlane
+		cp.ComponentOverrides = canonOverrides(cp.ComponentOverrides)
+		s.ControlPlane = &cp
+	}
+	return s
+}
+
+// overlayComponentOverrides applies the configured component overrides onto what the platform holds: the
+// arguments the user managed before are replaced by the configured ones, arguments set elsewhere are kept.
+func overlayComponentOverrides(server *apiv1.MKSComponentOverrides, planned, prior *mksComponentOverridesModel) *apiv1.MKSComponentOverrides {
+	planned, prior = canonOverrides(planned), canonOverrides(prior)
+	if planned == nil && prior == nil {
+		return server
+	}
+	out := apiv1.MKSComponentOverrides{}
+	if server != nil {
+		out = *server
+	}
+	one := func(srv *apiv1.MKSComponentOverride, pl, pr *mksComponentOverrideModel) *apiv1.MKSComponentOverride {
+		if pl == nil && pr == nil {
+			return srv
+		}
+		o := apiv1.MKSComponentOverride{}
+		if srv != nil {
+			o = *srv
+		}
+		var priorArgs, plannedArgs map[string]string
+		if pr != nil {
+			priorArgs = elementsToStringMap(pr.ExtraArgs)
+		}
+		if pl != nil {
+			plannedArgs = elementsToStringMap(pl.ExtraArgs)
+			if set(pl.ExtraVolumes) {
+				o.ExtraVolumes = pl.ExtraVolumes.ValueString()
+			} else if pr != nil && set(pr.ExtraVolumes) {
+				o.ExtraVolumes = ""
+			}
+			if set(pl.ExtraVolumeMounts) {
+				o.ExtraVolumeMounts = pl.ExtraVolumeMounts.ValueString()
+			} else if pr != nil && set(pr.ExtraVolumeMounts) {
+				o.ExtraVolumeMounts = ""
+			}
+		} else if pr != nil { // removed from the configuration
+			if set(pr.ExtraVolumes) {
+				o.ExtraVolumes = ""
+			}
+			if set(pr.ExtraVolumeMounts) {
+				o.ExtraVolumeMounts = ""
+			}
+		}
+		o.ExtraArgs = mergeManagedLabels(o.ExtraArgs, priorArgs, plannedArgs)
+		if len(o.ExtraArgs) == 0 && o.ExtraVolumes == "" && o.ExtraVolumeMounts == "" {
+			return nil
+		}
+		return &o
+	}
+	var plKA, plKC, plKS, prKA, prKC, prKS *mksComponentOverrideModel
+	if planned != nil {
+		plKA, plKC, plKS = planned.KubeAPIServer, planned.KubeControllerManager, planned.KubeScheduler
+	}
+	if prior != nil {
+		prKA, prKC, prKS = prior.KubeAPIServer, prior.KubeControllerManager, prior.KubeScheduler
+	}
+	out.KubeAPIServer = one(out.KubeAPIServer, plKA, prKA)
+	out.KubeControllerManager = one(out.KubeControllerManager, plKC, prKC)
+	out.KubeScheduler = one(out.KubeScheduler, plKS, prKS)
+	if out.KubeAPIServer == nil && out.KubeControllerManager == nil && out.KubeScheduler == nil {
+		return nil
+	}
+	return &out
+}
+
+// overlayKubelet is overlayComponentOverrides for the cluster's kubelet arguments.
+func overlayKubelet(server *apiv1.MKSKubelet, planned, prior *mksKubeletModel) *apiv1.MKSKubelet {
+	planned, prior = canonKubelet(planned), canonKubelet(prior)
+	if planned == nil && prior == nil {
+		return server
+	}
+	var priorArgs, plannedArgs map[string]string
+	if prior != nil {
+		priorArgs = elementsToStringMap(prior.ExtraArgs)
+	}
+	if planned != nil {
+		plannedArgs = elementsToStringMap(planned.ExtraArgs)
+	}
+	var srvArgs map[string]string
+	if server != nil {
+		srvArgs = server.ExtraArgs
+	}
+	args := mergeManagedLabels(srvArgs, priorArgs, plannedArgs)
+	if len(args) == 0 {
+		return nil
+	}
+	return &apiv1.MKSKubelet{ExtraArgs: args}
+}
+
+// componentOverridesFromServer is the state of the control plane's component overrides. What the user did not
+// configure stays out of the state (a value set in the console is not drift), except after an import.
+func componentOverridesFromServer(prior *mksComponentOverridesModel, srv *apiv1.MKSComponentOverrides, importing bool) *mksComponentOverridesModel {
+	prior = canonOverrides(prior)
+	if srv == nil || (prior == nil && !importing) {
+		return nil
+	}
+	one := func(p *mksComponentOverrideModel, s *apiv1.MKSComponentOverride) *mksComponentOverrideModel {
+		if s == nil || (p == nil && !importing) {
+			return nil
+		}
+		pm := mksComponentOverrideModel{ExtraArgs: types.MapNull(types.StringType), ExtraVolumes: types.StringNull(), ExtraVolumeMounts: types.StringNull()}
+		if p != nil {
+			pm = *p
+		}
+		out := &mksComponentOverrideModel{
+			ExtraArgs:         keepOrDriftLabels(pm.ExtraArgs, s.ExtraArgs, importing),
+			ExtraVolumes:      keepOrDrift(pm.ExtraVolumes, s.ExtraVolumes, importing),
+			ExtraVolumeMounts: keepOrDrift(pm.ExtraVolumeMounts, s.ExtraVolumeMounts, importing),
+		}
+		if out.ExtraArgs.IsNull() && out.ExtraVolumes.IsNull() && out.ExtraVolumeMounts.IsNull() {
+			return nil
+		}
+		return out
+	}
+	var pa, pc, ps *mksComponentOverrideModel
+	if prior != nil {
+		pa, pc, ps = prior.KubeAPIServer, prior.KubeControllerManager, prior.KubeScheduler
+	}
+	out := &mksComponentOverridesModel{
+		KubeAPIServer:         one(pa, srv.KubeAPIServer),
+		KubeControllerManager: one(pc, srv.KubeControllerManager),
+		KubeScheduler:         one(ps, srv.KubeScheduler),
+	}
+	if out.KubeAPIServer == nil && out.KubeControllerManager == nil && out.KubeScheduler == nil {
+		return nil
+	}
+	return out
+}
+
+// kubeletFromServer is the state of the cluster's kubelet arguments, with the same rules.
+func kubeletFromServer(prior *mksKubeletModel, srv *apiv1.MKSKubelet, importing bool) *mksKubeletModel {
+	prior = canonKubelet(prior)
+	if srv == nil || (prior == nil && !importing) {
+		return nil
+	}
+	pm := types.MapNull(types.StringType)
+	if prior != nil {
+		pm = prior.ExtraArgs
+	}
+	args := keepOrDriftLabels(pm, srv.ExtraArgs, importing)
+	if args.IsNull() {
+		return nil
+	}
+	return &mksKubeletModel{ExtraArgs: args}
 }
 
 // mergeManagedLabels returns the labels (or annotations) to send: those the pool holds, minus the keys the
@@ -855,19 +1100,24 @@ func mksClusterModelFromServer(base mksResourceModel, srv *apiv1.MKSCluster, nod
 			prior = *base.Spec.ControlPlane
 		}
 		spec.ControlPlane = &mksControlPlaneModel{
-			Name:           groupName(cp, prior.Name),
-			Datacenter:     keepOrDrift(prior.Datacenter, cp.Datacenter, importing),
-			OSImage:        keepOrDrift(prior.OSImage, cp.OSImage, importing),
-			SKUName:        keepOrDrift(prior.SKUName, cp.SKUName, importing),
-			SKUType:        keepOrDrift(prior.SKUType, cp.SKUType, importing),
-			SSHKey:         keepOrDrift(prior.SSHKey, cp.SSHKey, importing),
-			NodeCount:      types.Int64Value(scalingCount(cp)),
-			ScalingMode:    scalingMode(cp, prior.ScalingMode),
-			ComputeType:    nullableString(cp.ComputeType),
-			Network:        keepOrDriftNetwork(prior.Network, cp.Network, importing),
-			BootDiskSizeGB: keepOrDriftInt(prior.BootDiskSizeGB, int64(cp.BootDiskSizeGb), importing),
-			AssignPublicIP: keepOrDriftBool(prior.AssignPublicIP, cp.AssignPublicIP, importing),
-			UserPassword:   keptPassword(prior.UserPassword, importing),
+			Name:               groupName(cp, prior.Name),
+			Datacenter:         keepOrDrift(prior.Datacenter, cp.Datacenter, importing),
+			OSImage:            keepOrDrift(prior.OSImage, cp.OSImage, importing),
+			SKUName:            keepOrDrift(prior.SKUName, cp.SKUName, importing),
+			SKUType:            keepOrDrift(prior.SKUType, cp.SKUType, importing),
+			SSHKey:             keepOrDrift(prior.SSHKey, cp.SSHKey, importing),
+			NodeCount:          types.Int64Value(scalingCount(cp)),
+			ScalingMode:        scalingMode(cp, prior.ScalingMode),
+			ComputeType:        nullableString(cp.ComputeType),
+			Network:            keepOrDriftNetwork(prior.Network, cp.Network, importing),
+			BootDiskSizeGB:     keepOrDriftInt(prior.BootDiskSizeGB, int64(cp.BootDiskSizeGb), importing),
+			AssignPublicIP:     keepOrDriftBool(prior.AssignPublicIP, cp.AssignPublicIP, importing),
+			UserPassword:       keptPassword(prior.UserPassword, importing),
+			Dedicated:          keepOrDriftBool(prior.Dedicated, cp.Dedicated, importing),
+			Labels:             keepOrDriftLabels(prior.Labels, cp.Labels, importing),
+			Annotations:        keepOrDriftLabels(prior.Annotations, cp.Annotations, importing),
+			Taints:             keepOrDriftTaints(prior.Taints, cp.Taints, importing),
+			ComponentOverrides: componentOverridesFromServer(prior.ComponentOverrides, cp.ComponentOverrides, importing),
 		}
 	}
 
@@ -931,6 +1181,7 @@ func mksClusterModelFromServer(base mksResourceModel, srv *apiv1.MKSCluster, nod
 	spec.Tags = keepOrDriftLabels(base.Spec.Tags, s.Tags, importing)
 	// The platform may hold the value or report it masked: a masked value is not a change.
 	spec.ExtraCloudInit = keepOrDrift(base.Spec.ExtraCloudInit, unmaskedString(s.ExtraCloudInit), importing)
+	spec.Kubelet = kubeletFromServer(base.Spec.Kubelet, s.Kubelet, importing)
 	spec.ContractTerm = types.StringNull()
 	if s.Billing != nil {
 		if ct, ok := s.Billing.Variables["ContractTerm"]; ok {

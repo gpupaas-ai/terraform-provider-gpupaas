@@ -96,6 +96,42 @@ func TestPasswordIsSentOnlyWhenNewOrChanged(t *testing.T) {
 	}
 }
 
+// The schema has the login on the control plane only; the request carries it on every worker pool too, as the
+// console's create payload does.
+func TestWorkerPoolsGetTheControlPlanesLoginInTheRequest(t *testing.T) {
+	cur := serverCluster()
+	cur.Spec.WorkerPools = nil
+	plan := plannedModel()
+	plan.Spec.ControlPlane.SSHKey = str("cluster-key")
+	plan.Spec.ControlPlane.UserPassword = str("s3cret")
+	plan.Spec.WorkerPools = []mksWorkerPoolModel{poolPlan()}
+
+	got := buildMKSClusterFrom(plan, cur, nil).Spec
+	if len(got.WorkerPools) != 1 {
+		t.Fatalf("want one pool, got %d", len(got.WorkerPools))
+	}
+	if p := got.WorkerPools[0]; p.SSHKey != "cluster-key" || p.UserPassword != "s3cret" {
+		t.Fatalf("a new pool did not get the control plane's login: key %q, password %q", p.SSHKey, p.UserPassword)
+	}
+
+	// The pool exists now and the password is unchanged: the masked value is sent back, not the password again.
+	cur.Spec.WorkerPools = []apiv1.MKSNodeGroup{{Name: got.WorkerPools[0].Name, SSHKey: "cluster-key", UserPassword: "******"}}
+	prior := plan.Spec
+	again := buildMKSClusterFrom(plan, cur, &prior).Spec
+	if p := again.WorkerPools[0].UserPassword; p != "******" {
+		t.Fatalf("an unchanged password was sent to the pool again: %q", p)
+	}
+
+	// A new control-plane password reaches the existing pool too.
+	cp := *plan.Spec.ControlPlane
+	cp.UserPassword = str("new-one")
+	changed := plan
+	changed.Spec.ControlPlane = &cp
+	if p := buildMKSClusterFrom(changed, cur, &prior).Spec.WorkerPools[0].UserPassword; p != "new-one" {
+		t.Fatalf("a changed password did not reach the pool: %q", p)
+	}
+}
+
 func TestPoolModelKeepsConfiguredValuesAndHidesWhatWasNotConfigured(t *testing.T) {
 	plan := plannedModel()
 	plan.Spec.WorkerPools = []mksWorkerPoolModel{poolPlan()}

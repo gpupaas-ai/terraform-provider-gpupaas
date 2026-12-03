@@ -134,6 +134,7 @@ Read-Only:
 - `contract_term` (String)
 - `control_plane` (Attributes) (see [below for nested schema](#nestedatt--spec--control_plane))
 - `extra_cloud_init` (String, Sensitive) Cloud-init user data added to the bootstrap of every node of the cluster.
+- `kubelet` (Attributes) (see [below for nested schema](#nestedatt--spec--kubelet))
 - `kubernetes_version` (String)
 - `location` (String)
 - `networking` (Attributes) (see [below for nested schema](#nestedatt--spec--networking))
@@ -155,10 +156,14 @@ Read-Only:
 
 Read-Only:
 
+- `annotations` (Map of String)
 - `assign_public_ip` (Boolean)
 - `boot_disk_size_gb` (Number)
+- `component_overrides` (Attributes) (see [below for nested schema](#nestedatt--spec--control_plane--component_overrides))
 - `compute_type` (String)
 - `datacenter` (String)
+- `dedicated` (Boolean)
+- `labels` (Map of String)
 - `name` (String)
 - `network` (Attributes) (see [below for nested schema](#nestedatt--spec--control_plane--network))
 - `node_count` (Number)
@@ -167,7 +172,48 @@ Read-Only:
 - `sku_name` (String)
 - `sku_type` (String)
 - `ssh_key` (String)
+- `taints` (Attributes List) (see [below for nested schema](#nestedatt--spec--control_plane--taints))
 - `user_password` (String, Sensitive) Always null: the platform never returns a node password.
+
+<a id="nestedatt--spec--control_plane--component_overrides"></a>
+### Nested Schema for `spec.control_plane.component_overrides`
+
+Read-Only:
+
+- `kube_apiserver` (Attributes) (see [below for nested schema](#nestedatt--spec--control_plane--component_overrides--kube_apiserver))
+- `kube_controller_manager` (Attributes) (see [below for nested schema](#nestedatt--spec--control_plane--component_overrides--kube_controller_manager))
+- `kube_scheduler` (Attributes) (see [below for nested schema](#nestedatt--spec--control_plane--component_overrides--kube_scheduler))
+
+<a id="nestedatt--spec--control_plane--component_overrides--kube_apiserver"></a>
+### Nested Schema for `spec.control_plane.component_overrides.kube_apiserver`
+
+Read-Only:
+
+- `extra_args` (Map of String)
+- `extra_volume_mounts` (String)
+- `extra_volumes` (String)
+
+
+<a id="nestedatt--spec--control_plane--component_overrides--kube_controller_manager"></a>
+### Nested Schema for `spec.control_plane.component_overrides.kube_controller_manager`
+
+Read-Only:
+
+- `extra_args` (Map of String)
+- `extra_volume_mounts` (String)
+- `extra_volumes` (String)
+
+
+<a id="nestedatt--spec--control_plane--component_overrides--kube_scheduler"></a>
+### Nested Schema for `spec.control_plane.component_overrides.kube_scheduler`
+
+Read-Only:
+
+- `extra_args` (Map of String)
+- `extra_volume_mounts` (String)
+- `extra_volumes` (String)
+
+
 
 <a id="nestedatt--spec--control_plane--network"></a>
 ### Nested Schema for `spec.control_plane.network`
@@ -178,6 +224,24 @@ Read-Only:
 - `subnet` (String)
 - `vpc` (String)
 
+
+<a id="nestedatt--spec--control_plane--taints"></a>
+### Nested Schema for `spec.control_plane.taints`
+
+Read-Only:
+
+- `effect` (String)
+- `key` (String)
+- `value` (String)
+
+
+
+<a id="nestedatt--spec--kubelet"></a>
+### Nested Schema for `spec.kubelet`
+
+Read-Only:
+
+- `extra_args` (Map of String)
 
 
 <a id="nestedatt--spec--networking"></a>

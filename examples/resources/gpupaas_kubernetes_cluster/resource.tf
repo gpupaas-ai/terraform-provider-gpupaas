@@ -28,9 +28,23 @@ resource "gpupaas_kubernetes_cluster" "demo" {
       ssh_key    = "cluster-key"  # the name of an SSH key resource; installed on every node of the cluster
       # user_password = var.node_password # the alternative to ssh_key; the platform never returns it
 
-      # The network is fixed once the group exists.
-      network = { vpc = "vpc-a", subnet = "subnet-control" }
+      # The network is fixed once the group exists. security_group is optional.
+      network = { vpc = "vpc-a", subnet = "subnet-control", security_group = "control" }
+
+      # Optional. Labels, annotations and taints of the control-plane nodes, as on a worker pool.
+      # labels = { role = "control" }
+
+      # Optional. Keep workloads off the control plane. The cluster then needs at least one worker pool.
+      # dedicated = true
+
+      # Optional. Extra arguments and volumes (YAML text) of the control-plane components.
+      # component_overrides = {
+      #   kube_apiserver = { extra_args = { audit-log-maxage = "7" } }
+      # }
     }
+
+    # Optional. Extra kubelet arguments for every node of the cluster.
+    # kubelet = { extra_args = { maxpods = "100" } }
 
     # Add, remove or resize pools by editing this list. Pools are identified by name.
     # worker_pools = [

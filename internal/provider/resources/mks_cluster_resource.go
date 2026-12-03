@@ -89,7 +89,43 @@ func (r *mksClusterResource) Schema(_ context.Context, _ resource.SchemaRequest,
 				MarkdownDescription: "Give the nodes a public IP. The platform assigns public IPs to all worker nodes or to none, so every worker pool must carry the same value.",
 			},
 		}
+		// Labels, annotations and taints of the nodes of the group (the control plane and every pool).
+		attrs["labels"] = schema.MapAttribute{Optional: true, ElementType: types.StringType, MarkdownDescription: "Kubernetes labels of the group's nodes. The map replaces the group's labels."}
+		attrs["annotations"] = schema.MapAttribute{Optional: true, ElementType: types.StringType, MarkdownDescription: "Kubernetes annotations of the group's nodes. The map replaces the group's annotations."}
+		attrs["taints"] = schema.ListNestedAttribute{
+			Optional:            true,
+			MarkdownDescription: "Kubernetes taints of the group's nodes. The list replaces the group's taints.",
+			NestedObject: schema.NestedAttributeObject{Attributes: map[string]schema.Attribute{
+				"key":    schema.StringAttribute{Required: true},
+				"value":  schema.StringAttribute{Optional: true},
+				"effect": schema.StringAttribute{Required: true, MarkdownDescription: "`NoSchedule`, `PreferNoSchedule` or `NoExecute`."},
+			}},
+		}
 		if isControlPlane {
+			attrs["dedicated"] = schema.BoolAttribute{
+				Optional:            true,
+				MarkdownDescription: "Dedicate the control plane: workloads do not run on it, so the cluster needs at least one worker pool (the plan fails with none).",
+			}
+			overrideAttrs := func(component string) schema.Attribute {
+				return schema.SingleNestedAttribute{
+					Optional:            true,
+					MarkdownDescription: "Extra arguments and volumes of the " + component + ".",
+					Attributes: map[string]schema.Attribute{
+						"extra_args":          schema.MapAttribute{Optional: true, ElementType: types.StringType, MarkdownDescription: "Extra command-line arguments, flag name (without dashes) to value."},
+						"extra_volumes":       schema.StringAttribute{Optional: true, MarkdownDescription: "Extra volumes, as YAML text, in the form the platform stores them."},
+						"extra_volume_mounts": schema.StringAttribute{Optional: true, MarkdownDescription: "Extra volume mounts, as YAML text, in the form the platform stores them."},
+					},
+				}
+			}
+			attrs["component_overrides"] = schema.SingleNestedAttribute{
+				Optional:            true,
+				MarkdownDescription: "Customize the control-plane components. Arguments set outside Terraform (in the console) are kept.",
+				Attributes: map[string]schema.Attribute{
+					"kube_apiserver":          overrideAttrs("kube-apiserver"),
+					"kube_controller_manager": overrideAttrs("kube-controller-manager"),
+					"kube_scheduler":          overrideAttrs("kube-scheduler"),
+				},
+			}
 			// The platform installs one key or password per cluster, for every node, so only the control plane
 			// carries them; a worker pool has neither attribute.
 			attrs["ssh_key"] = schema.StringAttribute{
@@ -128,17 +164,6 @@ func (r *mksClusterResource) Schema(_ context.Context, _ resource.SchemaRequest,
 					"Needs a controller that keeps a version per pool.",
 			}
 			attrs["max_nodes"] = schema.Int64Attribute{Optional: true, MarkdownDescription: "Largest size of an automatic pool. Only with `scaling_mode = \"automatic\"`."}
-			attrs["labels"] = schema.MapAttribute{Optional: true, ElementType: types.StringType, MarkdownDescription: "Kubernetes labels of the pool's nodes. The map replaces the pool's labels."}
-			attrs["annotations"] = schema.MapAttribute{Optional: true, ElementType: types.StringType, MarkdownDescription: "Kubernetes annotations of the pool's nodes. The map replaces the pool's annotations."}
-			attrs["taints"] = schema.ListNestedAttribute{
-				Optional:            true,
-				MarkdownDescription: "Kubernetes taints of the pool's nodes. The list replaces the pool's taints.",
-				NestedObject: schema.NestedAttributeObject{Attributes: map[string]schema.Attribute{
-					"key":    schema.StringAttribute{Required: true},
-					"value":  schema.StringAttribute{Optional: true},
-					"effect": schema.StringAttribute{Required: true, MarkdownDescription: "`NoSchedule`, `PreferNoSchedule` or `NoExecute`."},
-				}},
-			}
 		}
 		return attrs
 	}
@@ -218,6 +243,13 @@ func (r *mksClusterResource) Schema(_ context.Context, _ resource.SchemaRequest,
 							"It is a script, not a cloud-config document. " +
 							"This differs from the `user_data` of a VM or bare-metal instance, which is plain text. " +
 							"It is one value for the whole cluster: the platform has no per-node or per-pool user data. Leave it out to keep the SKU default.",
+					},
+					"kubelet": schema.SingleNestedAttribute{
+						Optional:            true,
+						MarkdownDescription: "Kubelet settings of every node of the cluster.",
+						Attributes: map[string]schema.Attribute{
+							"extra_args": schema.MapAttribute{Optional: true, ElementType: types.StringType, MarkdownDescription: "Extra kubelet arguments, flag name (without dashes) to value, for example `maxpods = \"100\"`. Arguments set outside Terraform are kept."},
+						},
 					},
 					"contract_term": schema.StringAttribute{
 						Optional:            true,
