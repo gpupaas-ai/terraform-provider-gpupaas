@@ -447,7 +447,7 @@ func (r *bareMetalResource) Update(ctx context.Context, req resource.UpdateReque
 	// previous trigger until the run has finished, so a failed redeploy shows again in the next plan.
 	redeploy := redeployRequested(plan.RedeployTrigger, state.RedeployTrigger)
 	interim.RedeployTrigger = state.RedeployTrigger
-	if redeploy || redeployFailed(current.Status.Phase(), apiv1.BareMetalPhaseFailed) || !sameBareMetalRequest(obj, current) {
+	if redeploy || !sameBareMetalRequest(obj, current) {
 		stored, err := machines.Update(ctx, obj, gpupaas.UpdateOptions{})
 		if err != nil {
 			handleAPIError(&resp.Diagnostics, err, "Update bare metal", nil)

@@ -68,7 +68,6 @@ func (r *bareMetalResource) ModifyPlan(ctx context.Context, req resource.ModifyP
 	if req.Plan.Raw.IsNull() || r.pd == nil {
 		return
 	}
-	planRetryOfFailed(ctx, req, resp, "bare-metal instance", apiv1.BareMetalPhaseFailed)
 	keepStableOnUpdate(ctx, req, resp, bmStableStatus...)
 	keepPublicIPWhenUnchanged(ctx, req, resp)
 	clearRemovedMetadata(ctx, req, resp)
