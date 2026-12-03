@@ -39,6 +39,9 @@ resource "gpupaas_kubernetes_cluster" "demo" {
     #     sku_name    = "bmaas-test-1"
     #     sku_type    = "BMAAS"
     #     network     = { vpc = "vpc-a", subnet = "subnet-gpu", security_group = "workers" }
+    #     # Pools upgrade on their own: raising spec.kubernetes_version moves the control plane only. To upgrade this pool,
+    #     # name the next minor version (never above the control plane, never more than three below it). Left out, it stays.
+    #     kubernetes_version = "1.35"
     #     labels      = { team = "ml" }
     #     annotations = { owner = "ml-platform" }
     #     taints      = [{ key = "nvidia.com/gpu", value = "true", effect = "NoSchedule" }]

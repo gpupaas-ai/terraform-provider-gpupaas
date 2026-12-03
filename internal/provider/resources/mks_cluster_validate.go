@@ -45,6 +45,8 @@ func (r *mksClusterResource) ModifyPlan(ctx context.Context, req resource.Modify
 		return
 	}
 	keepStableOnUpdate(ctx, req, resp, clusterStableStatus...)
+	clearRemovedMetadata(ctx, req, resp)
+	keepPoolVersions(ctx, req, resp)
 	var plan mksResourceModel
 	resp.Diagnostics.Append(decodePlanKeepingUnknowns(ctx, req.Plan, &plan)...)
 	var prior *mksResourceModel
@@ -76,6 +78,14 @@ func (r *mksClusterResource) ModifyPlan(ctx context.Context, req resource.Modify
 		if resp.Diagnostics.HasError() {
 			return
 		}
+	}
+	var priorSpec *mksSpecModel
+	if prior != nil {
+		priorSpec = &prior.Spec
+	}
+	validateMKSPoolVersions(plan.Spec, priorSpec, &resp.Diagnostics)
+	if resp.Diagnostics.HasError() {
+		return
 	}
 	if profile := r.readClusterProfile(ctx, plan.Metadata.Project.ValueString(), plan.Spec.ProfileName.ValueString()); profile != nil {
 		validateMKSAgainstProfileWithPrior(plan, prior, profile, &resp.Diagnostics)

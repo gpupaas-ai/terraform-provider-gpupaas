@@ -318,6 +318,7 @@ func (p *GPUProvider) DataSources(_ context.Context) []func() datasource.DataSou
 		resources.NewBareMetalProfileDataSource,
 		resources.NewVMDataSource,
 		resources.NewVMProfileDataSource,
+		resources.NewVpcsDataSource,
 	}
 	return append(singular, resources.ListDataSources()...)
 }

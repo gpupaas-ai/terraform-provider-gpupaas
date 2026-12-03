@@ -112,6 +112,15 @@ func (r *mksClusterResource) Schema(_ context.Context, _ resource.SchemaRequest,
 			attrs["name"] = schema.StringAttribute{Required: true, MarkdownDescription: "Name of the worker pool. It identifies the pool: renaming one removes it and adds a new one."}
 			attrs["scaling_mode"] = schema.StringAttribute{Optional: true, Computed: true, Default: stringdefault.StaticString("manual"), MarkdownDescription: "`manual` (a fixed `node_count`, the default) or `automatic` (between `min_nodes` and `max_nodes`)."}
 			attrs["min_nodes"] = schema.Int64Attribute{Optional: true, MarkdownDescription: "Smallest size of an automatic pool. Only with `scaling_mode = \"automatic\"`."}
+			attrs["kubernetes_version"] = schema.StringAttribute{
+				Optional: true,
+				Computed: true,
+				MarkdownDescription: "Kubernetes version of the pool's nodes, for example `1.35` (the platform resolves the latest patch) or `v1.35.4`. " +
+					"A pool is upgraded on its own: set this to the next minor version. A pool is never above the control plane (`spec.kubernetes_version`), never more than three minor versions below it, " +
+					"moves one minor version at a time and never down. Left out, the pool stays at the version it runs (shown here), so raising `spec.kubernetes_version` upgrades the control plane only; " +
+					"to upgrade the whole cluster, set the pool versions in the same apply. A new pool is created at the control plane's version. " +
+					"Needs a controller that keeps a version per pool.",
+			}
 			attrs["max_nodes"] = schema.Int64Attribute{Optional: true, MarkdownDescription: "Largest size of an automatic pool. Only with `scaling_mode = \"automatic\"`."}
 			attrs["labels"] = schema.MapAttribute{Optional: true, ElementType: types.StringType, MarkdownDescription: "Kubernetes labels of the pool's nodes. The map replaces the pool's labels."}
 			attrs["annotations"] = schema.MapAttribute{Optional: true, ElementType: types.StringType, MarkdownDescription: "Kubernetes annotations of the pool's nodes. The map replaces the pool's annotations."}
@@ -132,6 +141,7 @@ func (r *mksClusterResource) Schema(_ context.Context, _ resource.SchemaRequest,
 		MarkdownDescription: "A first-class managed Kubernetes cluster (MKS), created from a cluster profile (Kubernetes SKU). " +
 			"Creating the resource provisions the cluster and waits until it is running, which takes many minutes. " +
 			"The cluster is declarative: change `kubernetes_version` to upgrade it, and `worker_pools` (or their `node_count`) to resize it. " +
+			"On a controller that keeps a Kubernetes version per pool, the control plane and each worker pool upgrade independently: `kubernetes_version` is the control plane's, and a pool moves only when its own `kubernetes_version` is set. " +
 			"Use the `gpupaas_kubernetes_sku` data source to see which versions, SKUs, images and datacenters a profile allows; " +
 			"Terraform checks your values against the profile at plan time.",
 		Attributes: map[string]schema.Attribute{
@@ -151,7 +161,7 @@ func (r *mksClusterResource) Schema(_ context.Context, _ resource.SchemaRequest,
 					},
 					"kubernetes_version": schema.StringAttribute{
 						Required:            true,
-						MarkdownDescription: "Kubernetes version, for example `1.36` (the platform resolves the latest patch) or `v1.36.4`. Changing it upgrades the cluster.",
+						MarkdownDescription: "Kubernetes version, for example `1.36` (the platform resolves the latest patch) or `v1.36.4`. Changing it upgrades the cluster, or the control plane only on a controller that keeps a version per pool: the worker pools then stay where they are until their own `kubernetes_version` is set.",
 					},
 					"location": schema.StringAttribute{
 						Optional:            true,
@@ -204,8 +214,9 @@ func (r *mksClusterResource) Schema(_ context.Context, _ resource.SchemaRequest,
 			},
 			"force_destroy": schema.BoolAttribute{
 				Optional: true,
-				MarkdownDescription: "Remove the cluster record even if the platform cannot tear down its infrastructure (`DELETE ...?force=true`). " +
-					"Leave unset normally: a cluster that failed before anything was provisioned (status `error`, no nodes) is removed this way automatically. " +
+				MarkdownDescription: "For partner-level and super administrators only (the `PARTNER_ADMIN` and `SUPER_ADMIN` roles, " +
+					"that is, users with ops-console access). Other users must leave it unset: the platform rejects a forced delete from them. " +
+					"Removes the cluster record even if the platform cannot tear down its infrastructure (`DELETE ...?force=true`). " +
 					"Set it only after checking that no machines are left behind.",
 			},
 			"timeouts": schema.SingleNestedAttribute{
@@ -485,6 +496,7 @@ func waitForNodeList(ctx context.Context, read func() *apiv1.MKSNodeList, cluste
 }
 
 func (r *mksClusterResource) Create(ctx context.Context, req resource.CreateRequest, resp *resource.CreateResponse) {
+	defer func() { resp.Diagnostics.Append(recordMetadataUserSet(ctx, req.Config, resp.Private)...) }()
 	if r.pd == nil {
 		resp.Diagnostics.AddError("Provider not configured", "Provider data is nil; check provider configuration.")
 		return
@@ -554,6 +566,7 @@ func (r *mksClusterResource) Read(ctx context.Context, req resource.ReadRequest,
 }
 
 func (r *mksClusterResource) Update(ctx context.Context, req resource.UpdateRequest, resp *resource.UpdateResponse) {
+	defer func() { resp.Diagnostics.Append(recordMetadataUserSet(ctx, req.Config, resp.Private)...) }()
 	defer func() { resp.Diagnostics.Append(keepPlannedNullMetadata(ctx, req.Plan, &resp.State)...) }()
 	if r.pd == nil {
 		return
@@ -639,6 +652,11 @@ func (r *mksClusterResource) Update(ctx context.Context, req resource.UpdateRequ
 	}
 	if err != nil {
 		r.addMKSFailure(ctx, &resp.Diagnostics, "Cluster update failed", project, workspace, name, err)
+		return
+	}
+	// A change to worker pools only leaves the cluster RUNNING: wait on the pools themselves.
+	if perr := waitForPoolVersions(ctx, clusters, name, poolVersionsMoved(obj.Spec, current.Spec)); perr != nil {
+		resp.Diagnostics.AddError("Pool upgrade did not finish", perr.Error())
 		return
 	}
 	nodes, err := r.waitForNodes(ctx, project, name, expectedNodes(obj.Spec))

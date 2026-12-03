@@ -3,12 +3,12 @@
 page_title: "gpupaas_kubernetes_cluster Resource - gpupaas"
 subcategory: ""
 description: |-
-  A first-class managed Kubernetes cluster (MKS), created from a cluster profile (Kubernetes SKU). Creating the resource provisions the cluster and waits until it is running, which takes many minutes. The cluster is declarative: change kubernetes_version to upgrade it, and worker_pools (or their node_count) to resize it. Use the gpupaas_kubernetes_sku data source to see which versions, SKUs, images and datacenters a profile allows; Terraform checks your values against the profile at plan time.
+  A first-class managed Kubernetes cluster (MKS), created from a cluster profile (Kubernetes SKU). Creating the resource provisions the cluster and waits until it is running, which takes many minutes. The cluster is declarative: change kubernetes_version to upgrade it, and worker_pools (or their node_count) to resize it. On a controller that keeps a Kubernetes version per pool, the control plane and each worker pool upgrade independently: kubernetes_version is the control plane's, and a pool moves only when its own kubernetes_version is set. Use the gpupaas_kubernetes_sku data source to see which versions, SKUs, images and datacenters a profile allows; Terraform checks your values against the profile at plan time.
 ---
 
 # gpupaas_kubernetes_cluster (Resource)
 
-A first-class managed Kubernetes cluster (MKS), created from a cluster profile (Kubernetes SKU). Creating the resource provisions the cluster and waits until it is running, which takes many minutes. The cluster is declarative: change `kubernetes_version` to upgrade it, and `worker_pools` (or their `node_count`) to resize it. Use the `gpupaas_kubernetes_sku` data source to see which versions, SKUs, images and datacenters a profile allows; Terraform checks your values against the profile at plan time.
+A first-class managed Kubernetes cluster (MKS), created from a cluster profile (Kubernetes SKU). Creating the resource provisions the cluster and waits until it is running, which takes many minutes. The cluster is declarative: change `kubernetes_version` to upgrade it, and `worker_pools` (or their `node_count`) to resize it. On a controller that keeps a Kubernetes version per pool, the control plane and each worker pool upgrade independently: `kubernetes_version` is the control plane's, and a pool moves only when its own `kubernetes_version` is set. Use the `gpupaas_kubernetes_sku` data source to see which versions, SKUs, images and datacenters a profile allows; Terraform checks your values against the profile at plan time.
 
 ## Example Usage
 
@@ -54,6 +54,9 @@ resource "gpupaas_kubernetes_cluster" "demo" {
     #     sku_name    = "bmaas-test-1"
     #     sku_type    = "BMAAS"
     #     network     = { vpc = "vpc-a", subnet = "subnet-gpu", security_group = "workers" }
+    #     # Pools upgrade on their own: raising spec.kubernetes_version moves the control plane only. To upgrade this pool,
+    #     # name the next minor version (never above the control plane, never more than three below it). Left out, it stays.
+    #     kubernetes_version = "1.35"
     #     labels      = { team = "ml" }
     #     annotations = { owner = "ml-platform" }
     #     taints      = [{ key = "nvidia.com/gpu", value = "true", effect = "NoSchedule" }]
@@ -112,7 +115,7 @@ output "node_addresses" {
 
 ### Optional
 
-- `force_destroy` (Boolean) Remove the cluster record even if the platform cannot tear down its infrastructure (`DELETE ...?force=true`). Leave unset normally: a cluster that failed before anything was provisioned (status `error`, no nodes) is removed this way automatically. Set it only after checking that no machines are left behind.
+- `force_destroy` (Boolean) For partner-level and super administrators only (the `PARTNER_ADMIN` and `SUPER_ADMIN` roles, that is, users with ops-console access). Other users must leave it unset: the platform rejects a forced delete from them. Removes the cluster record even if the platform cannot tear down its infrastructure (`DELETE ...?force=true`). Set it only after checking that no machines are left behind.
 - `timeouts` (Attributes) Time limits as durations such as `45m`. Defaults: create 60m, update 60m, delete 30m. (see [below for nested schema](#nestedatt--timeouts))
 
 ### Read-Only
@@ -206,7 +209,7 @@ Read-Only:
 Required:
 
 - `control_plane` (Attributes) The control-plane nodes: 1 node, or 3 for high availability. The size is fixed once the cluster exists (the platform cannot convert a cluster to high availability), so create it with 3 nodes if you need that. (see [below for nested schema](#nestedatt--spec--control_plane))
-- `kubernetes_version` (String) Kubernetes version, for example `1.36` (the platform resolves the latest patch) or `v1.36.4`. Changing it upgrades the cluster.
+- `kubernetes_version` (String) Kubernetes version, for example `1.36` (the platform resolves the latest patch) or `v1.36.4`. Changing it upgrades the cluster, or the control plane only on a controller that keeps a version per pool: the worker pools then stay where they are until their own `kubernetes_version` is set.
 - `profile_name` (String) The cluster profile (Kubernetes SKU) to create the cluster from. Changing it replaces the cluster.
 
 Optional:
@@ -293,6 +296,7 @@ Optional:
 - `assign_public_ip` (Boolean) Give the nodes a public IP. The platform assigns public IPs to all worker nodes or to none, so every worker pool must carry the same value.
 - `boot_disk_size_gb` (Number) Boot disk of each node in GB, for pools of virtual machines only (bare-metal pools refuse it). It must lie inside the range of the compute SKU. Fixed once the pool exists.
 - `datacenter` (String) Datacenter of the nodes. Nodes are always placed in the cluster's `location`, so this must be left out or equal to it: a per-pool datacenter is not supported.
+- `kubernetes_version` (String) Kubernetes version of the pool's nodes, for example `1.35` (the platform resolves the latest patch) or `v1.35.4`. A pool is upgraded on its own: set this to the next minor version. A pool is never above the control plane (`spec.kubernetes_version`), never more than three minor versions below it, moves one minor version at a time and never down. Left out, the pool stays at the version it runs (shown here), so raising `spec.kubernetes_version` upgrades the control plane only; to upgrade the whole cluster, set the pool versions in the same apply. A new pool is created at the control plane's version. Needs a controller that keeps a version per pool.
 - `labels` (Map of String) Kubernetes labels of the pool's nodes. The map replaces the pool's labels.
 - `max_nodes` (Number) Largest size of an automatic pool. Only with `scaling_mode = "automatic"`.
 - `min_nodes` (Number) Smallest size of an automatic pool. Only with `scaling_mode = "automatic"`.

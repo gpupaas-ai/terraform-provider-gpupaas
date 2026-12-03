@@ -69,6 +69,7 @@ func (r *bareMetalResource) ModifyPlan(ctx context.Context, req resource.ModifyP
 		return
 	}
 	keepStableOnUpdate(ctx, req, resp)
+	clearRemovedMetadata(ctx, req, resp)
 	var plan bareMetalResourceModel
 	resp.Diagnostics.Append(decodePlan(ctx, req.Plan, &plan)...)
 	if resp.Diagnostics.HasError() {

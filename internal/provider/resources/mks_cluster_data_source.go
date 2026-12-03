@@ -62,6 +62,7 @@ func mksDSGroupAttrs(controlPlane bool) map[string]dsschema.Attribute {
 	} else {
 		attrs["min_nodes"] = dsschema.Int64Attribute{Computed: true}
 		attrs["max_nodes"] = dsschema.Int64Attribute{Computed: true}
+		attrs["kubernetes_version"] = dsschema.StringAttribute{Computed: true, MarkdownDescription: "Kubernetes version of the pool's nodes. Null on a controller that keeps one version per cluster."}
 		attrs["labels"] = dsschema.MapAttribute{Computed: true, ElementType: types.StringType}
 		attrs["annotations"] = dsschema.MapAttribute{Computed: true, ElementType: types.StringType}
 		attrs["taints"] = dsschema.ListNestedAttribute{Computed: true, NestedObject: dsschema.NestedAttributeObject{Attributes: map[string]dsschema.Attribute{
