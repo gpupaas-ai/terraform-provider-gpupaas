@@ -1,8 +1,16 @@
 package provider_test
 
 import (
+	"bytes"
 	"context"
+	"encoding/json"
 	"fmt"
+	"io"
+	"net/http"
+	"net/http/httptest"
+	"net/http/httputil"
+	"net/url"
+	"regexp"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -13,6 +21,7 @@ import (
 	"github.com/gpupaas-ai/gpupaas-go/clientset"
 	"github.com/gpupaas-ai/gpupaas-go/mock/vmapi"
 	"github.com/hashicorp/terraform-plugin-testing/helper/resource"
+	"github.com/hashicorp/terraform-plugin-testing/plancheck"
 	"github.com/hashicorp/terraform-plugin-testing/terraform"
 
 	"github.com/gpupaas-ai/terraform-provider-gpupaas/internal/provider/resources"
@@ -393,7 +402,32 @@ func TestAccVM_changingThePresetReplacesTheVM(t *testing.T) {
 	})
 }
 
-func TestAccVM_changingTheImageOrBootDiskReplacesTheVM(t *testing.T) {
+func TestAccVM_changingTheImageReplacesTheVM(t *testing.T) {
+	srv, _ := newVMMock(t, vmapi.Options{})
+	resource.Test(t, resource.TestCase{
+		ProtoV6ProviderFactories: protoFactories(),
+		CheckDestroy:             checkVMGone(srv),
+		Steps: []resource.TestStep{
+			{Config: vmConfig(srv.URL, "    boot_disk_size = 25", ""), Check: resource.TestCheckResourceAttr(vmAddr, "spec.boot_disk_size", "25")},
+			{
+				Config: strings.Replace(vmConfig(srv.URL, "    boot_disk_size = 25", ""), `image   = "ubuntu-22"`, `image   = "ubuntu-24"`, 1),
+				Check: resource.ComposeAggregateTestCheckFunc(
+					resource.TestCheckResourceAttr(vmAddr, "spec.image", "ubuntu-24"),
+					func(_ *terraform.State) error {
+						if n := countVM(srv, "DELETE "); n != 1 {
+							return fmt.Errorf("%d deletes after an image change, want 1", n)
+						}
+						return nil
+					},
+				),
+			},
+		},
+	})
+}
+
+// VMAAS-1035: a bigger boot disk resizes the VM in place; the VM is not destroyed (its data would be lost). A smaller
+// one is refused at plan time.
+func TestAccVM_bootDiskGrowsInPlaceAndCannotShrink(t *testing.T) {
 	srv, _ := newVMMock(t, vmapi.Options{})
 	resource.Test(t, resource.TestCase{
 		ProtoV6ProviderFactories: protoFactories(),
@@ -402,27 +436,82 @@ func TestAccVM_changingTheImageOrBootDiskReplacesTheVM(t *testing.T) {
 			{Config: vmConfig(srv.URL, "    boot_disk_size = 25", ""), Check: resource.TestCheckResourceAttr(vmAddr, "spec.boot_disk_size", "25")},
 			{
 				Config: vmConfig(srv.URL, "    boot_disk_size = 35", ""),
+				ConfigPlanChecks: resource.ConfigPlanChecks{
+					PreApply: []plancheck.PlanCheck{plancheck.ExpectResourceAction(vmAddr, plancheck.ResourceActionUpdate)},
+				},
 				Check: resource.ComposeAggregateTestCheckFunc(
 					resource.TestCheckResourceAttr(vmAddr, "spec.boot_disk_size", "35"),
+					checkVM(srv, func(v *apiv1.VMInstance) error {
+						if v.Spec.BootDiskSize != 35 {
+							return fmt.Errorf("the platform holds a %d GB disk, want 35", v.Spec.BootDiskSize)
+						}
+						return nil
+					}),
 					func(_ *terraform.State) error {
-						if n := countVM(srv, "DELETE "); n != 1 {
-							return fmt.Errorf("%d deletes after a boot disk change, want 1", n)
+						if n := countVM(srv, "DELETE "); n != 0 {
+							return fmt.Errorf("a boot disk increase deleted the VM (%d deletes)", n)
 						}
 						return nil
 					},
 				),
 			},
+			{Config: vmConfig(srv.URL, "    boot_disk_size = 35", ""), PlanOnly: true},
 			{
-				Config: strings.Replace(vmConfig(srv.URL, "    boot_disk_size = 35", ""), `image   = "ubuntu-22"`, `image   = "ubuntu-24"`, 1),
-				Check: resource.ComposeAggregateTestCheckFunc(
-					resource.TestCheckResourceAttr(vmAddr, "spec.image", "ubuntu-24"),
-					func(_ *terraform.State) error {
-						if n := countVM(srv, "DELETE "); n != 2 {
-							return fmt.Errorf("%d deletes after an image change, want 2 in total", n)
+				Config:      vmConfig(srv.URL, "    boot_disk_size = 25", ""),
+				PlanOnly:    true,
+				ExpectError: regexp.MustCompile(`Boot disk cannot be decreased`),
+			},
+		},
+	})
+}
+
+// A platform that accepts the update but keeps the old disk is reported, and the VM is left alone.
+func TestAccVM_aBootDiskResizeThePlatformDoesNotApplyFails(t *testing.T) {
+	srv, _ := newVMMock(t, vmapi.Options{})
+	target, _ := url.Parse(srv.URL)
+	proxy := httputil.NewSingleHostReverseProxy(target)
+	director := proxy.Director
+	proxy.Director = func(r *http.Request) {
+		director(r)
+		if r.Body == nil || (r.Method != http.MethodPost && r.Method != http.MethodPut && r.Method != http.MethodPatch) {
+			return
+		}
+		raw, _ := io.ReadAll(r.Body)
+		var doc any
+		if json.Unmarshal(raw, &doc) == nil {
+			var pin func(v any)
+			pin = func(v any) {
+				switch x := v.(type) {
+				case map[string]any:
+					for k, c := range x {
+						if k == "boot_disk_size" || k == "bootDiskSize" {
+							x[k] = 25
 						}
-						return nil
-					},
-				),
+						pin(c)
+					}
+				case []any:
+					for _, c := range x {
+						pin(c)
+					}
+				}
+			}
+			pin(doc)
+			raw, _ = json.Marshal(doc)
+		}
+		r.Body = io.NopCloser(bytes.NewReader(raw))
+		r.ContentLength = int64(len(raw))
+		r.Header.Set("Content-Length", fmt.Sprint(len(raw)))
+	}
+	front := httptest.NewServer(proxy)
+	t.Cleanup(front.Close)
+	resource.Test(t, resource.TestCase{
+		ProtoV6ProviderFactories: protoFactories(),
+		CheckDestroy:             checkVMGone(srv),
+		Steps: []resource.TestStep{
+			{Config: vmConfig(front.URL, "    boot_disk_size = 25", "")},
+			{
+				Config:      vmConfig(front.URL, "    boot_disk_size = 35", ""),
+				ExpectError: regexp.MustCompile(`did not resize the boot disk`),
 			},
 		},
 	})

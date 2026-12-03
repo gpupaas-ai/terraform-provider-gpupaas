@@ -165,8 +165,9 @@ func (r *vmResource) Schema(_ context.Context, _ resource.SchemaRequest, resp *r
 						Optional: true,
 						Computed: true,
 						MarkdownDescription: "Boot disk size in GB, within the SKU's range and a multiple of its step above the minimum. " +
-							"Defaults to the SKU's minimum: Terraform sends it explicitly, because the platform's own default is 40 GB, which can be more than the SKU or the host allows. Changing it replaces the VM.",
-						PlanModifiers: []planmodifier.Int64{int64planmodifier.UseStateForUnknown(), int64planmodifier.RequiresReplace()},
+							"Defaults to the SKU's minimum: Terraform sends it explicitly, because the platform's own default is 40 GB, which can be more than the SKU or the host allows. " +
+							"It can be increased on an existing VM, which resizes the disk in place and does not replace the VM; it cannot be decreased (the plan fails).",
+						PlanModifiers: []planmodifier.Int64{int64planmodifier.UseStateForUnknown()},
 					},
 					"sharing": SharingResourceAttribute(),
 					"gpu_model": schema.StringAttribute{
@@ -465,6 +466,14 @@ func (r *vmResource) Update(ctx context.Context, req resource.UpdateRequest, res
 		}
 		if err != nil {
 			r.addVMFailure(ctx, &resp.Diagnostics, "VM update failed", project, workspace, name, err)
+			return
+		}
+		// A resize the platform did not apply must not look like a success: the VM keeps its old disk, and the state
+		// shows the size the platform holds.
+		if want := plan.Spec.BootDiskSize; want.ValueInt64() > 0 && want.ValueInt64() != state.Spec.BootDiskSize.ValueInt64() && done != nil &&
+			done.Spec.BootDiskSize != 0 && int64(done.Spec.BootDiskSize) != want.ValueInt64() {
+			resp.Diagnostics.AddError("The platform did not resize the boot disk",
+				fmt.Sprintf("The update finished, but the boot disk is still %d GB, not the %d GB in the configuration. The VM was not replaced and its data is untouched. Check whether the platform supports resizing this VM's disk.", done.Spec.BootDiskSize, want.ValueInt64()))
 			return
 		}
 	}

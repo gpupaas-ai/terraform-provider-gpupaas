@@ -8,7 +8,7 @@ data "gpupaas_virtual_machine_sku" "small" {
 # gpupaas_ssh_key resources, or in the console.
 
 # One VM from the SKU. Creating it provisions the VM on a host of the SKU's datacenter and waits until it
-# runs. Changing `type`, `image`, the size or the boot disk replaces the VM.
+# runs. Changing `type`, `image` or the size replaces the VM; the boot disk can be increased in place (not decreased).
 resource "gpupaas_virtual_machine" "demo" {
   metadata = {
     name      = "demo-vm"
