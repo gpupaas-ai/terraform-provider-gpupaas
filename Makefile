@@ -3,7 +3,7 @@ VERSION := 0.1.0
 GOOS := $(shell go env GOOS)
 GOARCH := $(shell go env GOARCH)
 
-.PHONY: build test testacc fmt vet lint tidy install-local clean pin-sdk generate-docs docs-check brands check release
+.PHONY: build test testacc validate-examples fmt vet lint tidy install-local clean pin-sdk generate-docs docs-check brands check release
 
 build:
 	go build -o bin/$(BINARY) .
@@ -13,6 +13,10 @@ test:
 
 testacc:
 	TF_ACC=1 TF_ACC_TERRAFORM_PATH=$${TF_ACC_TERRAFORM_PATH:-$$(command -v terraform)} go test ./... -v -count=1
+
+# terraform validate on every file of examples/ against the built provider (no platform needed).
+validate-examples:
+	TF_ACC=1 TF_ACC_TERRAFORM_PATH=$${TF_ACC_TERRAFORM_PATH:-$$(command -v terraform)} go test ./internal/provider -run TestExamplesValidate -v -count=1
 
 fmt:
 	go fmt ./...
