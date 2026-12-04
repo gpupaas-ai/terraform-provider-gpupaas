@@ -12,20 +12,18 @@ import (
 // Models for gpupaas_bare_metal_instance (first-class bare metal, dev.envmgmt.io/v1).
 
 type bareMetalSpecModel struct {
-	Type           types.String  `tfsdk:"type"`
-	Image          types.String  `tfsdk:"image"`
-	SSHKey         types.String  `tfsdk:"ssh_key"`
-	UserPassword   types.String  `tfsdk:"user_password"`
-	Datacenter     types.String  `tfsdk:"datacenter"`
-	VPC            types.String  `tfsdk:"vpc"`
-	Subnet         types.String  `tfsdk:"subnet"`
-	SecurityGroup  types.String  `tfsdk:"security_group"`
-	AssignPublicIP types.Bool    `tfsdk:"assign_public_ip"`
-	HSSStorage     types.String  `tfsdk:"hss_storage"`
-	ObjectStorage  types.String  `tfsdk:"object_storage"`
-	UserData       types.String  `tfsdk:"user_data"`
-	ContractTerm   types.Int64   `tfsdk:"contract_term"`
-	Sharing        *SharingModel `tfsdk:"sharing"`
+	Type           types.String `tfsdk:"type"`
+	Image          types.String `tfsdk:"image"`
+	SSHKey         types.String `tfsdk:"ssh_key"`
+	Datacenter     types.String `tfsdk:"datacenter"`
+	VPC            types.String `tfsdk:"vpc"`
+	Subnet         types.String `tfsdk:"subnet"`
+	SecurityGroup  types.String `tfsdk:"security_group"`
+	AssignPublicIP types.Bool   `tfsdk:"assign_public_ip"`
+	HSSStorage     types.String `tfsdk:"hss_storage"`
+	ObjectStorage  types.String `tfsdk:"object_storage"`
+	UserData       types.String `tfsdk:"user_data"`
+	ContractTerm   types.Int64  `tfsdk:"contract_term"`
 
 	GPUName           types.String `tfsdk:"gpu_name"`
 	ProvisionerType   types.String `tfsdk:"provisioner_type"`
@@ -42,11 +40,6 @@ type bareMetalStatusModel struct {
 	PrivateIP  types.String `tfsdk:"private_ip"`
 	PublicIP   types.String `tfsdk:"public_ip"`
 	UserName   types.String `tfsdk:"user_name"`
-	Platform   types.String `tfsdk:"platform"`
-	GPUs       types.String `tfsdk:"gpus"`
-	VCPUs      types.String `tfsdk:"vcpus"`
-	MemoryGiB  types.String `tfsdk:"memory_gib"`
-	Network    types.String `tfsdk:"network"`
 }
 
 type bareMetalTimeoutsModel struct {
@@ -57,18 +50,13 @@ type bareMetalTimeoutsModel struct {
 }
 
 type bareMetalResourceModel struct {
-	ID            types.String            `tfsdk:"id"`
-	Metadata      MetadataModel           `tfsdk:"metadata"`
-	Spec          bareMetalSpecModel      `tfsdk:"spec"`
-	DesiredAction types.String            `tfsdk:"desired_action"`
-	Timeouts      *bareMetalTimeoutsModel `tfsdk:"timeouts"`
-	Status        bareMetalStatusModel    `tfsdk:"status"`
-}
-
-// sharingConfigured reports whether a sharing block was set. State decoding turns a null block
-// into one whose attributes are all null.
-func sharingConfigured(s *SharingModel) bool {
-	return s != nil && !(s.ShareMode.IsNull() && s.Workspaces.IsNull() && s.Projects.IsNull())
+	ID              types.String            `tfsdk:"id"`
+	Metadata        MetadataModel           `tfsdk:"metadata"`
+	Spec            bareMetalSpecModel      `tfsdk:"spec"`
+	DesiredAction   types.String            `tfsdk:"desired_action"`
+	RedeployTrigger types.String            `tfsdk:"redeploy_trigger"`
+	Timeouts        *bareMetalTimeoutsModel `tfsdk:"timeouts"`
+	Status          bareMetalStatusModel    `tfsdk:"status"`
 }
 
 func bareMetalID(project, workspace, name string) string {
@@ -76,16 +64,6 @@ func bareMetalID(project, workspace, name string) string {
 		return project + "/" + name
 	}
 	return project + "/" + workspace + "/" + name
-}
-
-// passwordChanged reports whether the password must be sent: on create when set, and on update
-// only when it differs from the one the state was applied with. The API never returns it, so it
-// cannot be compared with the server.
-func passwordChanged(plan bareMetalSpecModel, prior *bareMetalSpecModel) bool {
-	if !set(plan.UserPassword) {
-		return false
-	}
-	return prior == nil || prior.UserPassword.ValueString() != plan.UserPassword.ValueString()
 }
 
 // buildBareMetal turns the planned model into the object sent to the API. With current set (an
@@ -127,9 +105,6 @@ func buildBareMetal(ctx context.Context, plan bareMetalResourceModel, prior *bar
 	spec.SecurityGroup = stringOr(p.SecurityGroup, "")
 	spec.HSSStorage = stringOr(p.HSSStorage, "")
 	spec.ObjectStorage = stringOr(p.ObjectStorage, "")
-	if passwordChanged(p, prior) {
-		spec.UserPassword = p.UserPassword.ValueString()
-	}
 	// The API may hold user data in another encoding than the plain text configured, so an
 	// unchanged value keeps what the platform returned.
 	if prior == nil || current == nil || stringOr(prior.UserData, "") != stringOr(p.UserData, "") {
@@ -150,16 +125,10 @@ func buildBareMetal(ctx context.Context, plan bareMetalResourceModel, prior *bar
 	if !p.ContractTerm.IsNull() && !p.ContractTerm.IsUnknown() {
 		spec.ContractTerm = int32(p.ContractTerm.ValueInt64())
 	}
-	switch {
-	case sharingConfigured(p.Sharing):
-		spec.Sharing = sharingToSDK(ctx, p.Sharing, diags)
-	case current != nil && isDefaultSharing(current.Spec.Sharing):
-		// Nothing configured and the platform holds its default: send it back as it is.
-	case current == nil:
-		// The Developer Hub always sends a sharing block; "None" keeps the instance private.
+	// Instances are not shared (the platform has no sharing for them): a new one is private, as the Developer Hub sends
+	// it ("None"), and an existing one keeps what the platform holds.
+	if current == nil {
 		spec.Sharing = &apiv1.DevSharingSpec{ShareMode: "None"}
-	default:
-		spec.Sharing = nil
 	}
 	obj.Spec = spec
 	return obj
@@ -208,8 +177,7 @@ func bareMetalModelFromServer(ctx context.Context, base bareMetalResourceModel, 
 	spec.SecurityGroup = keepOrDrift(base.Spec.SecurityGroup, s.SecurityGroup, importing)
 	spec.HSSStorage = keepOrDrift(base.Spec.HSSStorage, s.HSSStorage, importing)
 	spec.ObjectStorage = keepOrDrift(base.Spec.ObjectStorage, s.ObjectStorage, importing)
-	// The password is write-only; user data may come back encoded. Both stay as configured, and
-	// user data is taken from the platform only on import.
+	// User data may come back encoded: it stays as configured and is taken from the platform only on import.
 	if importing {
 		spec.UserData = nullableString(s.UserData)
 	}
@@ -228,11 +196,6 @@ func bareMetalModelFromServer(ctx context.Context, base bareMetalResourceModel, 
 		spec.ContractTerm = types.Int64Value(int64(s.ContractTerm))
 	}
 
-	spec.Sharing = nil
-	if s.Sharing != nil && !(isDefaultSharing(s.Sharing) && !sharingConfigured(base.Spec.Sharing)) {
-		spec.Sharing = sharingFromSDK(ctx, s.Sharing, base.Spec.Sharing, diags)
-	}
-
 	spec.GPUName = nullableString(s.GPUName)
 	spec.ProvisionerType = nullableString(s.ProvisionerType)
 	spec.ComputeInstanceID = nullableString(s.ComputeInstanceID)
@@ -246,11 +209,9 @@ func bareMetalModelFromServer(ctx context.Context, base bareMetalResourceModel, 
 		Action:     nullableString(st.Action),
 		PowerState: types.StringValue(st.PowerState()),
 		HostName:   types.StringNull(), PrivateIP: types.StringNull(), PublicIP: types.StringNull(), UserName: types.StringNull(),
-		Platform: types.StringNull(), GPUs: types.StringNull(), VCPUs: types.StringNull(), MemoryGiB: types.StringNull(), Network: types.StringNull(),
 	}
 	if o := st.Output; o != nil {
 		out.Status.HostName, out.Status.PrivateIP, out.Status.PublicIP, out.Status.UserName = nullableString(o.HostName), nullableString(o.PrivateIP), nullableString(o.PublicIP), nullableString(o.UserName)
-		out.Status.Platform, out.Status.GPUs, out.Status.VCPUs, out.Status.MemoryGiB, out.Status.Network = nullableString(o.Platform), nullableString(o.GPUs), nullableString(o.VCPUs), nullableString(o.MemoryGiB), nullableString(o.Network)
 	}
 	return out
 }
@@ -258,9 +219,6 @@ func bareMetalModelFromServer(ctx context.Context, base bareMetalResourceModel, 
 // sameBareMetalRequest reports whether sending want would change nothing the platform holds in
 // current. It keeps client-side changes (timeouts, desired_action) from re-applying an instance.
 func sameBareMetalRequest(want, current *apiv1.BareMetal) bool {
-	if want.Spec.UserPassword != "" {
-		return false
-	}
 	ws, errW := json.Marshal(want.Spec)
 	cs, errC := json.Marshal(current.Spec)
 	if errW != nil || errC != nil || string(ws) != string(cs) {

@@ -10,7 +10,7 @@ import (
 	"github.com/hashicorp/terraform-plugin-framework/types"
 )
 
-// Per-pool settings of the v3.1.41 API reference: network, boot disk, public IP, password, labels, taints
+// Per-pool settings of the v3.1.41 API reference: network, boot disk, public IP, labels, taints
 // and automatic scaling.
 
 func netModel(vpc, subnet, sg string) *mksPoolNetworkModel {
@@ -31,7 +31,7 @@ func poolPlan() mksWorkerPoolModel {
 		Name: str("gpu"), NodeCount: types.Int64Value(2), ScalingMode: str("manual"),
 		MinNodes: types.Int64Null(), MaxNodes: types.Int64Null(),
 		Network:        netModel("vpc-a", "sub-1", "sg-1"),
-		BootDiskSizeGB: types.Int64Value(60), AssignPublicIP: types.BoolValue(false), UserPassword: str("s3cret"),
+		BootDiskSizeGB: types.Int64Value(60), AssignPublicIP: types.BoolValue(false),
 		Labels: labelMap(map[string]string{"team": "ml"}),
 		Taints: []mksTaintModel{taint("nvidia.com/gpu", "true", "NoSchedule")},
 	}
@@ -40,19 +40,18 @@ func poolPlan() mksWorkerPoolModel {
 func TestBuildMKSClusterCreateSendsEveryPoolSetting(t *testing.T) {
 	plan := plannedModel()
 	plan.Spec.ControlPlane.Network = netModel("vpc-a", "sub-0", "")
-	plan.Spec.ControlPlane.UserPassword = str("cp-secret")
 	plan.Spec.WorkerPools = []mksWorkerPoolModel{poolPlan()}
 	spec := buildMKSCluster(plan, nil).Spec
 
 	cp := spec.ControlPlane
-	if cp.Network == nil || *cp.Network != (apiv1.MKSNodePoolNetwork{VPC: "vpc-a", Subnet: "sub-0"}) || cp.UserPassword != "cp-secret" {
+	if cp.Network == nil || *cp.Network != (apiv1.MKSNodePoolNetwork{VPC: "vpc-a", Subnet: "sub-0"}) {
 		t.Errorf("control plane %+v", cp)
 	}
 	w := spec.WorkerPools[0]
 	if w.Network == nil || *w.Network != (apiv1.MKSNodePoolNetwork{VPC: "vpc-a", Subnet: "sub-1", SecurityGroup: "sg-1"}) {
 		t.Errorf("network %+v", w.Network)
 	}
-	if w.BootDiskSizeGb != 60 || w.AssignPublicIP == nil || *w.AssignPublicIP || w.UserPassword != "s3cret" {
+	if w.BootDiskSizeGb != 60 || w.AssignPublicIP == nil || *w.AssignPublicIP {
 		t.Errorf("pool %+v", w)
 	}
 	if w.Labels["team"] != "ml" || len(w.Taints) != 1 {
@@ -67,36 +66,52 @@ func TestBuildMKSClusterCreateSendsEveryPoolSetting(t *testing.T) {
 	}
 }
 
-// A read returns the password as "******". The provider keeps what the user configured and sends it only
-// when it is new or changed; sending the configured one on every update would redeploy the cluster.
-func TestPasswordIsSentOnlyWhenNewOrChanged(t *testing.T) {
+// A cluster the console gave a node password reads back with it masked ("******"). The provider has no password
+// attribute: it sends what it read back unchanged, so an update does not look like a change (a redeploy on every apply).
+func TestAMaskedPasswordFromThePlatformIsSentBackUnchanged(t *testing.T) {
 	cur := serverCluster()
-	cur.Spec.WorkerPools = []apiv1.MKSNodeGroup{{Name: "gpu", UserPassword: "******", Scaling: &apiv1.MKSScaling{Mode: "manual", Count: 2}}}
-	pool := mksWorkerPoolModel{Name: str("gpu"), NodeCount: types.Int64Value(2), ScalingMode: str("manual"), UserPassword: str("s3cret"), Labels: types.MapNull(types.StringType)}
+	cur.Spec.ControlPlane.UserPassword = "******"
+	cur.Spec.WorkerPools = nil
 	plan := plannedModel()
 	plan.Spec.ControlPlane.NodeCount = types.Int64Value(1)
-	plan.Spec.WorkerPools = []mksWorkerPoolModel{pool}
+	plan.Spec.WorkerPools = nil
 	prior := plan.Spec
 
 	got := buildMKSClusterFrom(plan, cur, &prior)
-	if p := got.Spec.WorkerPools[0].UserPassword; p != "******" {
-		t.Fatalf("an unchanged password was sent again: %q", p)
+	if p := got.Spec.ControlPlane.UserPassword; p != "******" {
+		t.Fatalf("the masked password was changed: %q", p)
 	}
 	if !sameRequest(got, cur) {
-		t.Fatal("an unchanged password makes the cluster look changed (a redeploy on every apply)")
+		t.Fatal("a masked password makes the cluster look changed (a redeploy on every apply)")
+	}
+}
+
+// The schema has the SSH key on the control plane only; the request carries it on every worker pool too, as the
+// console's create payload does.
+func TestWorkerPoolsGetTheControlPlanesSSHKeyInTheRequest(t *testing.T) {
+	cur := serverCluster()
+	cur.Spec.WorkerPools = nil
+	plan := plannedModel()
+	plan.Spec.ControlPlane.SSHKey = str("cluster-key")
+	plan.Spec.WorkerPools = []mksWorkerPoolModel{poolPlan()}
+
+	got := buildMKSClusterFrom(plan, cur, nil).Spec
+	if len(got.WorkerPools) != 1 {
+		t.Fatalf("want one pool, got %d", len(got.WorkerPools))
+	}
+	if p := got.WorkerPools[0]; p.SSHKey != "cluster-key" || p.UserPassword != "" {
+		t.Fatalf("a new pool did not get the control plane's key (or got a password): key %q, password %q", p.SSHKey, p.UserPassword)
 	}
 
+	// A new control-plane key reaches the existing pool too.
+	cur.Spec.WorkerPools = []apiv1.MKSNodeGroup{{Name: got.WorkerPools[0].Name, SSHKey: "cluster-key"}}
+	prior := plan.Spec
+	cp := *plan.Spec.ControlPlane
+	cp.SSHKey = str("other-key")
 	changed := plan
-	changed.Spec.WorkerPools = []mksWorkerPoolModel{pool}
-	changed.Spec.WorkerPools[0].UserPassword = str("new-one")
-	if p := buildMKSClusterFrom(changed, cur, &prior).Spec.WorkerPools[0].UserPassword; p != "new-one" {
-		t.Fatalf("a changed password was not sent: %q", p)
-	}
-
-	added := plan
-	added.Spec.WorkerPools = []mksWorkerPoolModel{pool, {Name: str("extra"), NodeCount: types.Int64Value(1), ScalingMode: str("manual"), UserPassword: str("s3cret"), Labels: types.MapNull(types.StringType)}}
-	if p := buildMKSClusterFrom(added, cur, &prior).Spec.WorkerPools[1].UserPassword; p != "s3cret" {
-		t.Fatalf("a new pool must get its password: %q", p)
+	changed.Spec.ControlPlane = &cp
+	if p := buildMKSClusterFrom(changed, cur, &prior).Spec.WorkerPools[0].SSHKey; p != "other-key" {
+		t.Fatalf("a changed key did not reach the pool: %q", p)
 	}
 }
 
@@ -118,9 +133,6 @@ func TestPoolModelKeepsConfiguredValuesAndHidesWhatWasNotConfigured(t *testing.T
 	if !networkConfigured(w.Network) || w.Network.Subnet.ValueString() != "sub-1" || w.BootDiskSizeGB.ValueInt64() != 60 || w.AssignPublicIP.ValueBool() {
 		t.Errorf("configured values lost: %+v", w)
 	}
-	if w.UserPassword.ValueString() != "s3cret" {
-		t.Errorf("the configured password must stay in the state, got %v", w.UserPassword)
-	}
 	if !w.Labels.Equal(labelMap(map[string]string{"team": "ml"})) {
 		t.Errorf("a label the platform added must not show as a change: %v", w.Labels)
 	}
@@ -129,7 +141,7 @@ func TestPoolModelKeepsConfiguredValuesAndHidesWhatWasNotConfigured(t *testing.T
 	}
 	// The control plane was configured without any of these: whatever the platform holds stays hidden.
 	cp := got.ControlPlane
-	if cp.Network != nil || !cp.BootDiskSizeGB.IsNull() || !cp.AssignPublicIP.IsNull() || !cp.UserPassword.IsNull() {
+	if cp.Network != nil || !cp.BootDiskSizeGB.IsNull() || !cp.AssignPublicIP.IsNull() {
 		t.Errorf("server defaults leaked into the state: %+v", cp)
 	}
 }
@@ -163,7 +175,7 @@ func TestPoolNetworkStaysWhenTheControllerDoesNotReportOne(t *testing.T) {
 	}
 }
 
-func TestImportTakesThePoolSettingsFromTheServerAndNeverThePassword(t *testing.T) {
+func TestImportTakesThePoolSettingsFromTheServer(t *testing.T) {
 	srv := serverCluster()
 	srv.Spec.WorkerPools = []apiv1.MKSNodeGroup{{
 		Name: "gpu", SKUName: "bm-1", Scaling: &apiv1.MKSScaling{Mode: "manual", Count: 2},
@@ -174,8 +186,8 @@ func TestImportTakesThePoolSettingsFromTheServerAndNeverThePassword(t *testing.T
 	if w.Network == nil || w.Network.VPC.ValueString() != "vpc-a" || w.BootDiskSizeGB.ValueInt64() != 60 || w.AssignPublicIP.IsNull() || w.AssignPublicIP.ValueBool() {
 		t.Errorf("import lost the pool settings: %+v", w)
 	}
-	if !w.UserPassword.IsNull() {
-		t.Error("an import must not invent a password")
+	if cp := mksClusterModelFromServer(mksResourceModel{}, srv, nil, false).Spec.ControlPlane; cp == nil {
+		t.Error("an import must read the control plane")
 	}
 	if len(w.Labels.Elements()) != 1 || len(w.Taints) != 1 {
 		t.Errorf("labels %v taints %v", w.Labels, w.Taints)

@@ -3,12 +3,12 @@
 page_title: "gpupaas_virtual_machine Data Source - gpupaas"
 subcategory: ""
 description: |-
-  Look up a first-class virtual machine by name within a project, optionally scoped to a workspace. The password and the cloud-init script are never returned.
+  Look up a first-class virtual machine by name within a project, optionally scoped to a workspace. The cloud-init script is never returned.
 ---
 
 # gpupaas_virtual_machine (Data Source)
 
-Look up a first-class virtual machine by name within a project, optionally scoped to a workspace. The password and the cloud-init script are never returned.
+Look up a first-class virtual machine by name within a project, optionally scoped to a workspace. The cloud-init script is never returned.
 
 ## Example Usage
 

@@ -3,6 +3,7 @@ package provider_test
 import (
 	"context"
 	"fmt"
+	"regexp"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -194,8 +195,6 @@ func TestAccBareMetal_lifecycle(t *testing.T) {
 					resource.TestCheckResourceAttr(bmAddr, "spec.assign_public_ip", "false"),
 					resource.TestCheckResourceAttr(bmAddr, "spec.contract_term", "0"),
 					resource.TestCheckResourceAttrSet(bmAddr, "spec.compute_instance_id"),
-					// The platform's default sharing is not shown as a change.
-					resource.TestCheckNoResourceAttr(bmAddr, "spec.sharing.share_mode"),
 					func(s *terraform.State) error {
 						firstInstance = s.RootModule().Resources[bmAddr].Primary.Attributes["spec.compute_instance_id"]
 						return nil
@@ -390,52 +389,25 @@ func TestAccBareMetal_clientSideSettingsDoNotReapplyTheMachine(t *testing.T) {
 	})
 }
 
-func TestAccBareMetal_passwordIsWriteOnly(t *testing.T) {
+// There is no password attribute: an SSH key is the way to log in.
+func TestAccBareMetal_passwordIsNotAnArgument(t *testing.T) {
 	srv, _ := newBMMock(t, bmapi.Options{})
-	cfg := func(password string) string {
-		return providerBlock(srv.URL) + fmt.Sprintf(`
+	resource.Test(t, resource.TestCase{
+		ProtoV6ProviderFactories: protoFactories(),
+		Steps: []resource.TestStep{{
+			Config: providerBlock(srv.URL) + fmt.Sprintf(`
 resource "gpupaas_bare_metal_instance" "b" {
   metadata = { name = "b1", project = %q, workspace = %q }
   spec = {
     type          = "bm-l40s"
     image         = "ubuntu-22"
-    user_password = %q
+    user_password = "secret"
   }
 }
-`, testProject, bmWorkspace, password)
-	}
-	rawPassword := func(want string) resource.TestCheckFunc {
-		return func(_ *terraform.State) error {
-			sp := srv.RawSpec(testProject, bmWorkspace, "b1")
-			if sp == nil {
-				return fmt.Errorf("bare metal b1 does not exist on the API")
-			}
-			if sp.UserPassword != want {
-				return fmt.Errorf("password on the API differs from the configured one")
-			}
-			return nil
-		}
-	}
-	resource.Test(t, resource.TestCase{
-		ProtoV6ProviderFactories: protoFactories(),
-		CheckDestroy:             checkBMGone(srv),
-		Steps: []resource.TestStep{
-			{
-				// A password is enough to log in; no key is needed. The API never returns it, and
-				// the plan after apply must still be empty.
-				Config: cfg("first-secret"),
-				Check: resource.ComposeAggregateTestCheckFunc(
-					rawPassword("first-secret"),
-					resource.TestCheckResourceAttr(bmAddr, "spec.user_password", "first-secret"),
-					resource.TestCheckNoResourceAttr(bmAddr, "spec.ssh_key"),
-				),
-			},
-			{
-				// Changing it is sent to the API.
-				Config: cfg("second-secret"),
-				Check:  rawPassword("second-secret"),
-			},
-		},
+`, testProject, bmWorkspace),
+			PlanOnly:    true,
+			ExpectError: regexp.MustCompile(`(?s)Unsupported attribute|Invalid Attribute|user_password`),
+		}},
 	})
 }
 
@@ -485,7 +457,7 @@ func TestAccBareMetal_planTimeValidation(t *testing.T) {
 		{"datacenter typo", noip(`    datacenter = "dc3"`), `Did you mean "dc`},
 		{"public ip", noip("    assign_public_ip = true"), `does not assign public IPs`},
 		{"contract term", bmConfig(srv.URL, "    contract_term = 7", ""), `offers these contract terms (months): 12, 36; got 7`},
-		{"no way to log in", strings.Replace(bmConfig(srv.URL, "", ""), `ssh_key = "mine"`, "", 1), `Set spec.ssh_key, spec.user_password, or both`},
+		{"no way to log in", strings.Replace(bmConfig(srv.URL, "", ""), `ssh_key = "mine"`, "", 1), `Missing authentication method`},
 		{"desired action", bmConfig(srv.URL, "", `  desired_action = "explode"`), `value must be one of`},
 	}
 	var steps []resource.TestStep

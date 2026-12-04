@@ -13,7 +13,7 @@ import (
 
 // withRequestTimeout adds request_timeout to the provider block of a rendered configuration.
 func withRequestTimeout(cfg, value string) string {
-	return strings.Replace(cfg, `token    = "test"`, "token    = \"test\"\n  request_timeout = "+value, 1)
+	return strings.Replace(cfg, `api_key  = "test"`, "api_key  = \"test\"\n  request_timeout = "+value, 1)
 }
 
 func TestAccProvider_requestTimeout(t *testing.T) {
@@ -46,5 +46,18 @@ func TestRequestTimeoutReachesTheHTTPClient(t *testing.T) {
 	}
 	if c := provider.BuildHTTPClient(true, 30*time.Second); c == nil || c.Timeout != 30*time.Second {
 		t.Errorf("insecure with the default limit, got %+v", c)
+	}
+}
+
+// The provider block takes api_key only: token and user_agent are gone, and a configuration that still sets them
+// is refused with the argument's name.
+func TestAccProvider_tokenAndUserAgentAreGone(t *testing.T) {
+	srv, _ := newBMMock(t, bmapi.Options{})
+	for _, attr := range []string{`token = "old"`, `user_agent = "my-team/1.0"`} {
+		cfg := strings.Replace(bmConfig(srv.URL, "", ""), `api_key  = "test"`, "api_key  = \"test\"\n  "+attr, 1)
+		resource.Test(t, resource.TestCase{
+			ProtoV6ProviderFactories: protoFactories(),
+			Steps:                    []resource.TestStep{{Config: cfg, PlanOnly: true, ExpectError: errRe(`Unsupported argument`)}},
+		})
 	}
 }

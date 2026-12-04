@@ -15,23 +15,21 @@ import (
 // Models for gpupaas_virtual_machine (first-class virtual machine, dev.envmgmt.io/v1).
 
 type vmSpecModel struct {
-	Type           types.String  `tfsdk:"type"`
-	Preset         types.String  `tfsdk:"preset"`
-	CPUCount       types.String  `tfsdk:"cpu_count"`
-	Memory         types.String  `tfsdk:"memory"`
-	GPUCount       types.String  `tfsdk:"gpu_count"`
-	Image          types.String  `tfsdk:"image"`
-	SSHKey         types.String  `tfsdk:"ssh_key"`
-	GuestPassword  types.String  `tfsdk:"guest_password"`
-	Datacenter     types.String  `tfsdk:"datacenter"`
-	VPC            types.String  `tfsdk:"vpc"`
-	Subnet         types.String  `tfsdk:"subnet"`
-	SecurityGroup  types.String  `tfsdk:"security_group"`
-	AssignPublicIP types.Bool    `tfsdk:"assign_public_ip"`
-	SharedStorage  types.String  `tfsdk:"shared_storage"`
-	UserData       types.String  `tfsdk:"user_data"`
-	BootDiskSize   types.Int64   `tfsdk:"boot_disk_size"`
-	Sharing        *SharingModel `tfsdk:"sharing"`
+	Type           types.String `tfsdk:"type"`
+	Preset         types.String `tfsdk:"preset"`
+	CPUCount       types.String `tfsdk:"cpu_count"`
+	Memory         types.String `tfsdk:"memory"`
+	GPUCount       types.String `tfsdk:"gpu_count"`
+	Image          types.String `tfsdk:"image"`
+	SSHKey         types.String `tfsdk:"ssh_key"`
+	Datacenter     types.String `tfsdk:"datacenter"`
+	VPC            types.String `tfsdk:"vpc"`
+	Subnet         types.String `tfsdk:"subnet"`
+	SecurityGroup  types.String `tfsdk:"security_group"`
+	AssignPublicIP types.Bool   `tfsdk:"assign_public_ip"`
+	SharedStorage  types.String `tfsdk:"shared_storage"`
+	UserData       types.String `tfsdk:"user_data"`
+	BootDiskSize   types.Int64  `tfsdk:"boot_disk_size"`
 
 	GPUModel  types.String `tfsdk:"gpu_model"`
 	GPUVendor types.String `tfsdk:"gpu_vendor"`
@@ -61,12 +59,13 @@ type vmTimeoutsModel struct {
 }
 
 type vmResourceModel struct {
-	ID            types.String     `tfsdk:"id"`
-	Metadata      MetadataModel    `tfsdk:"metadata"`
-	Spec          vmSpecModel      `tfsdk:"spec"`
-	DesiredAction types.String     `tfsdk:"desired_action"`
-	Timeouts      *vmTimeoutsModel `tfsdk:"timeouts"`
-	Status        vmStatusModel    `tfsdk:"status"`
+	ID              types.String     `tfsdk:"id"`
+	Metadata        MetadataModel    `tfsdk:"metadata"`
+	Spec            vmSpecModel      `tfsdk:"spec"`
+	DesiredAction   types.String     `tfsdk:"desired_action"`
+	RedeployTrigger types.String     `tfsdk:"redeploy_trigger"`
+	Timeouts        *vmTimeoutsModel `tfsdk:"timeouts"`
+	Status          vmStatusModel    `tfsdk:"status"`
 }
 
 func vmID(project, workspace, name string) string {
@@ -74,16 +73,6 @@ func vmID(project, workspace, name string) string {
 		return project + "/" + name
 	}
 	return project + "/" + workspace + "/" + name
-}
-
-// vmPasswordChanged reports whether the password must be sent: on create when set, and on update
-// only when it differs from the one the state was applied with. The API never returns it, so it
-// cannot be compared with the server.
-func vmPasswordChanged(plan vmSpecModel, prior *vmSpecModel) bool {
-	if !set(plan.GuestPassword) {
-		return false
-	}
-	return prior == nil || prior.GuestPassword.ValueString() != plan.GuestPassword.ValueString()
 }
 
 // vmSize is the cpu, memory and gpu count a VM is created with.
@@ -181,9 +170,6 @@ func buildVM(ctx context.Context, plan vmResourceModel, prior *vmSpecModel, curr
 				"Use the gpupaas_virtual_machine_sku data source to list the presets, or set cpu_count and memory.")
 		}
 	}
-	if vmPasswordChanged(p, prior) {
-		spec.GuestPassword = p.GuestPassword.ValueString()
-	}
 	// The API may hold user data in another encoding than the plain text configured, so an unchanged
 	// value keeps what the platform returned.
 	if prior == nil || current == nil || stringOr(prior.UserData, "") != stringOr(p.UserData, "") {
@@ -204,16 +190,10 @@ func buildVM(ctx context.Context, plan vmResourceModel, prior *vmSpecModel, curr
 	if !p.BootDiskSize.IsNull() && !p.BootDiskSize.IsUnknown() {
 		spec.BootDiskSize = int32(p.BootDiskSize.ValueInt64())
 	}
-	switch {
-	case sharingConfigured(p.Sharing):
-		spec.Sharing = sharingToSDK(ctx, p.Sharing, diags)
-	case current != nil && isDefaultSharing(current.Spec.Sharing):
-		// Nothing configured and the platform holds its default: send it back as it is.
-	case current == nil:
-		// The Developer Hub always sends a sharing block; "None" keeps the VM private.
+	// Instances are not shared (the platform has no sharing for them): a new one is private, as the Developer Hub sends
+	// it ("None"), and an existing one keeps what the platform holds.
+	if current == nil {
 		spec.Sharing = &apiv1.DevSharingSpec{ShareMode: "None"}
-	default:
-		spec.Sharing = nil
 	}
 	obj.Spec = spec
 	return obj
@@ -247,8 +227,7 @@ func vmModelFromServer(ctx context.Context, base vmResourceModel, srv *apiv1.VMI
 	spec.SSHKey = keepOrDrift(base.Spec.SSHKey, s.SSHKey, importing)
 	spec.SecurityGroup = keepOrDrift(base.Spec.SecurityGroup, s.SecurityGroup, importing)
 	spec.SharedStorage = keepOrDrift(base.Spec.SharedStorage, s.SharedStorage, importing)
-	// The password is write-only; user data may come back encoded. Both stay as configured, and user data is
-	// taken from the platform only on import.
+	// User data may come back encoded: it stays as configured and is taken from the platform only on import.
 	if importing {
 		spec.UserData = nullableString(s.UserData)
 	}
@@ -278,11 +257,6 @@ func vmModelFromServer(ctx context.Context, base vmResourceModel, srv *apiv1.VMI
 		spec.Preset = types.StringNull()
 	}
 
-	spec.Sharing = nil
-	if s.Sharing != nil && !(isDefaultSharing(s.Sharing) && !sharingConfigured(base.Spec.Sharing)) {
-		spec.Sharing = sharingFromSDK(ctx, s.Sharing, base.Spec.Sharing, diags)
-	}
-
 	spec.GPUModel = nullableString(s.GPUModel)
 	spec.GPUVendor = nullableString(s.GPUVendor)
 	spec.VMID = nullableString(s.VMID)
@@ -309,9 +283,6 @@ func vmModelFromServer(ctx context.Context, base vmResourceModel, srv *apiv1.VMI
 // sameVMRequest reports whether sending want would change nothing the platform holds in current. It keeps
 // client-side changes (timeouts, desired_action) from re-applying a VM.
 func sameVMRequest(want, current *apiv1.VMInstance) bool {
-	if want.Spec.GuestPassword != "" {
-		return false
-	}
 	ws, errW := json.Marshal(want.Spec)
 	cs, errC := json.Marshal(current.Spec)
 	if errW != nil || errC != nil || string(ws) != string(cs) {

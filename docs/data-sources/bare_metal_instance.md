@@ -3,12 +3,12 @@
 page_title: "gpupaas_bare_metal_instance Data Source - gpupaas"
 subcategory: ""
 description: |-
-  Look up a first-class bare-metal machine by name within a project, optionally scoped to a workspace. The password and the cloud-init script are never returned.
+  Look up a first-class bare-metal machine by name within a project, optionally scoped to a workspace. The cloud-init script is never returned.
 ---
 
 # gpupaas_bare_metal_instance (Data Source)
 
-Look up a first-class bare-metal machine by name within a project, optionally scoped to a workspace. The password and the cloud-init script are never returned.
+Look up a first-class bare-metal machine by name within a project, optionally scoped to a workspace. The cloud-init script is never returned.
 
 ## Example Usage
 
@@ -148,16 +148,11 @@ Read-Only:
 Read-Only:
 
 - `action` (String)
-- `gpus` (String)
 - `host_name` (String)
-- `memory_gib` (String)
-- `network` (String)
 - `phase` (String)
-- `platform` (String)
 - `power_state` (String)
 - `private_ip` (String)
 - `public_ip` (String)
 - `reason` (String)
 - `status` (String)
 - `user_name` (String)
-- `vcpus` (String)

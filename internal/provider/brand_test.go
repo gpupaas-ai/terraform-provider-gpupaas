@@ -21,7 +21,7 @@ import (
 	pkg "github.com/gpupaas-ai/terraform-provider-gpupaas/internal/provider"
 )
 
-var brandEnv = []string{"ENDPOINT", "API_KEY", "TOKEN", "USER_AGENT", "ORGANIZATION_ID", "INSECURE", "REQUEST_TIMEOUT"}
+var brandEnv = []string{"ENDPOINT", "API_KEY", "ORGANIZATION_ID", "INSECURE", "REQUEST_TIMEOUT"}
 
 func clearBrandEnv(t *testing.T) {
 	for _, p := range []string{"GPUPAAS_", "ACME_", "CONTOSO_"} {
@@ -121,7 +121,6 @@ func TestBrandReadsOnlyItsOwnEnvironment(t *testing.T) {
 	t.Setenv("GPUPAAS_INSECURE", "false")
 	t.Setenv("ACME_ENDPOINT", "https://acme.example")
 	t.Setenv("ACME_API_KEY", "acme-key")
-	t.Setenv("ACME_TOKEN", "acme-token")
 	t.Setenv("ACME_ORGANIZATION_ID", "acme-org")
 	t.Setenv("ACME_INSECURE", "true")
 	t.Setenv("ACME_REQUEST_TIMEOUT", "45s")
@@ -142,7 +141,7 @@ func TestBrandReadsOnlyItsOwnEnvironment(t *testing.T) {
 	// The official brand still reads its own variables.
 	cfg, errs = configure(t, brand.MustNew("gpupaas"), nil)
 	if errs != "" || cfg.Endpoint != "official-endpoint" || cfg.APIKey != "official-api_key" || cfg.OrganizationID != "official-organization_id" ||
-		cfg.UserAgent != "official-user_agent" || cfg.HTTPClient.Transport != nil || cfg.HTTPClient.Timeout.String() != "50s" {
+		cfg.UserAgent != "terraform-provider-gpupaas/9.9.9" || cfg.HTTPClient.Transport != nil || cfg.HTTPClient.Timeout.String() != "50s" {
 		t.Fatalf("gpupaas read %+v (%s)", cfg, errs)
 	}
 }
@@ -151,19 +150,22 @@ func TestBrandedDefaultsAndPrecedence(t *testing.T) {
 	clearBrandEnv(t)
 	t.Setenv("GPUPAAS_API_KEY", "must-not-be-used")
 	t.Setenv("ACME_API_KEY", "acme-key")
-	t.Setenv("ACME_TOKEN", "acme-token")
 	b := brand.MustNew("acme")
 
 	cfg, errs := configure(t, b, nil)
 	if errs != "" || cfg.APIKey != "acme-key" {
-		t.Fatalf("API_KEY must be preferred over TOKEN: %q %s", cfg.APIKey, errs)
+		t.Fatalf("API_KEY must be read: %q %s", cfg.APIKey, errs)
 	}
 	if cfg.Endpoint != "https://console.gpupaas.ai" || cfg.HTTPClient == nil || cfg.HTTPClient.Transport != nil {
 		t.Fatalf("defaults: endpoint %q, http client %+v (insecure must default to false)", cfg.Endpoint, cfg.HTTPClient)
 	}
-	cfg, _ = configure(t, b, map[string]string{"token": "attr-token", "user_agent": "custom/1", "organization_id": "attr-org"})
-	if cfg.APIKey != "attr-token" || cfg.UserAgent != "custom/1" || cfg.OrganizationID != "attr-org" {
+	cfg, _ = configure(t, b, map[string]string{"api_key": "attr-key", "organization_id": "attr-org"})
+	if cfg.APIKey != "attr-key" || cfg.OrganizationID != "attr-org" {
 		t.Fatalf("an explicit attribute must win: %+v", cfg)
+	}
+	// The key has no per-request user agent to set: it is the brand's default.
+	if cfg.UserAgent != "terraform-provider-acme/9.9.9" {
+		t.Fatalf("user agent %q", cfg.UserAgent)
 	}
 }
 
@@ -171,7 +173,7 @@ func TestMissingTokenNamesTheBrandsVariables(t *testing.T) {
 	clearBrandEnv(t)
 	t.Setenv("GPUPAAS_API_KEY", "official-key") // set, but the acme brand must not fall back to it
 	_, errs := configure(t, brand.MustNew("acme"), nil)
-	if !strings.Contains(errs, "ACME_API_KEY") || !strings.Contains(errs, "ACME_TOKEN") || strings.Contains(strings.ToUpper(errs), "GPUPAAS_") {
+	if !strings.Contains(errs, "ACME_API_KEY") || strings.Contains(strings.ToUpper(errs), "GPUPAAS_") {
 		t.Fatalf("diagnostic %q", errs)
 	}
 }

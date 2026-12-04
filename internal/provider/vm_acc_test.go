@@ -1,8 +1,16 @@
 package provider_test
 
 import (
+	"bytes"
 	"context"
+	"encoding/json"
 	"fmt"
+	"io"
+	"net/http"
+	"net/http/httptest"
+	"net/http/httputil"
+	"net/url"
+	"regexp"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -13,6 +21,7 @@ import (
 	"github.com/gpupaas-ai/gpupaas-go/clientset"
 	"github.com/gpupaas-ai/gpupaas-go/mock/vmapi"
 	"github.com/hashicorp/terraform-plugin-testing/helper/resource"
+	"github.com/hashicorp/terraform-plugin-testing/plancheck"
 	"github.com/hashicorp/terraform-plugin-testing/terraform"
 
 	"github.com/gpupaas-ai/terraform-provider-gpupaas/internal/provider/resources"
@@ -186,8 +195,6 @@ func TestAccVM_lifecycle(t *testing.T) {
 					resource.TestCheckResourceAttr(vmAddr, "spec.memory", "3"),
 					resource.TestCheckResourceAttr(vmAddr, "spec.datacenter", "dc1"),
 					resource.TestCheckResourceAttr(vmAddr, "spec.assign_public_ip", "false"),
-					// The platform's default sharing is not shown as a change.
-					resource.TestCheckNoResourceAttr(vmAddr, "spec.sharing.share_mode"),
 					checkVM(srv, func(v *apiv1.VMInstance) error {
 						if v.Spec.Type != "vm-small" || v.Spec.CPUCount != "3" || v.Spec.Memory != "3" || v.Spec.Image != "ubuntu-22" || v.Spec.SSHKey != "mine" || v.Spec.Datacenter != "dc1" {
 							return fmt.Errorf("spec = %+v", v.Spec)
@@ -393,7 +400,32 @@ func TestAccVM_changingThePresetReplacesTheVM(t *testing.T) {
 	})
 }
 
-func TestAccVM_changingTheImageOrBootDiskReplacesTheVM(t *testing.T) {
+func TestAccVM_changingTheImageReplacesTheVM(t *testing.T) {
+	srv, _ := newVMMock(t, vmapi.Options{})
+	resource.Test(t, resource.TestCase{
+		ProtoV6ProviderFactories: protoFactories(),
+		CheckDestroy:             checkVMGone(srv),
+		Steps: []resource.TestStep{
+			{Config: vmConfig(srv.URL, "    boot_disk_size = 25", ""), Check: resource.TestCheckResourceAttr(vmAddr, "spec.boot_disk_size", "25")},
+			{
+				Config: strings.Replace(vmConfig(srv.URL, "    boot_disk_size = 25", ""), `image   = "ubuntu-22"`, `image   = "ubuntu-24"`, 1),
+				Check: resource.ComposeAggregateTestCheckFunc(
+					resource.TestCheckResourceAttr(vmAddr, "spec.image", "ubuntu-24"),
+					func(_ *terraform.State) error {
+						if n := countVM(srv, "DELETE "); n != 1 {
+							return fmt.Errorf("%d deletes after an image change, want 1", n)
+						}
+						return nil
+					},
+				),
+			},
+		},
+	})
+}
+
+// VMAAS-1035: a bigger boot disk resizes the VM in place; the VM is not destroyed (its data would be lost). A smaller
+// one is refused at plan time.
+func TestAccVM_bootDiskGrowsInPlaceAndCannotShrink(t *testing.T) {
 	srv, _ := newVMMock(t, vmapi.Options{})
 	resource.Test(t, resource.TestCase{
 		ProtoV6ProviderFactories: protoFactories(),
@@ -402,27 +434,82 @@ func TestAccVM_changingTheImageOrBootDiskReplacesTheVM(t *testing.T) {
 			{Config: vmConfig(srv.URL, "    boot_disk_size = 25", ""), Check: resource.TestCheckResourceAttr(vmAddr, "spec.boot_disk_size", "25")},
 			{
 				Config: vmConfig(srv.URL, "    boot_disk_size = 35", ""),
+				ConfigPlanChecks: resource.ConfigPlanChecks{
+					PreApply: []plancheck.PlanCheck{plancheck.ExpectResourceAction(vmAddr, plancheck.ResourceActionUpdate)},
+				},
 				Check: resource.ComposeAggregateTestCheckFunc(
 					resource.TestCheckResourceAttr(vmAddr, "spec.boot_disk_size", "35"),
+					checkVM(srv, func(v *apiv1.VMInstance) error {
+						if v.Spec.BootDiskSize != 35 {
+							return fmt.Errorf("the platform holds a %d GB disk, want 35", v.Spec.BootDiskSize)
+						}
+						return nil
+					}),
 					func(_ *terraform.State) error {
-						if n := countVM(srv, "DELETE "); n != 1 {
-							return fmt.Errorf("%d deletes after a boot disk change, want 1", n)
+						if n := countVM(srv, "DELETE "); n != 0 {
+							return fmt.Errorf("a boot disk increase deleted the VM (%d deletes)", n)
 						}
 						return nil
 					},
 				),
 			},
+			{Config: vmConfig(srv.URL, "    boot_disk_size = 35", ""), PlanOnly: true},
 			{
-				Config: strings.Replace(vmConfig(srv.URL, "    boot_disk_size = 35", ""), `image   = "ubuntu-22"`, `image   = "ubuntu-24"`, 1),
-				Check: resource.ComposeAggregateTestCheckFunc(
-					resource.TestCheckResourceAttr(vmAddr, "spec.image", "ubuntu-24"),
-					func(_ *terraform.State) error {
-						if n := countVM(srv, "DELETE "); n != 2 {
-							return fmt.Errorf("%d deletes after an image change, want 2 in total", n)
+				Config:      vmConfig(srv.URL, "    boot_disk_size = 25", ""),
+				PlanOnly:    true,
+				ExpectError: regexp.MustCompile(`Boot disk cannot be decreased`),
+			},
+		},
+	})
+}
+
+// A platform that accepts the update but keeps the old disk is reported, and the VM is left alone.
+func TestAccVM_aBootDiskResizeThePlatformDoesNotApplyFails(t *testing.T) {
+	srv, _ := newVMMock(t, vmapi.Options{})
+	target, _ := url.Parse(srv.URL)
+	proxy := httputil.NewSingleHostReverseProxy(target)
+	director := proxy.Director
+	proxy.Director = func(r *http.Request) {
+		director(r)
+		if r.Body == nil || (r.Method != http.MethodPost && r.Method != http.MethodPut && r.Method != http.MethodPatch) {
+			return
+		}
+		raw, _ := io.ReadAll(r.Body)
+		var doc any
+		if json.Unmarshal(raw, &doc) == nil {
+			var pin func(v any)
+			pin = func(v any) {
+				switch x := v.(type) {
+				case map[string]any:
+					for k, c := range x {
+						if k == "boot_disk_size" || k == "bootDiskSize" {
+							x[k] = 25
 						}
-						return nil
-					},
-				),
+						pin(c)
+					}
+				case []any:
+					for _, c := range x {
+						pin(c)
+					}
+				}
+			}
+			pin(doc)
+			raw, _ = json.Marshal(doc)
+		}
+		r.Body = io.NopCloser(bytes.NewReader(raw))
+		r.ContentLength = int64(len(raw))
+		r.Header.Set("Content-Length", fmt.Sprint(len(raw)))
+	}
+	front := httptest.NewServer(proxy)
+	t.Cleanup(front.Close)
+	resource.Test(t, resource.TestCase{
+		ProtoV6ProviderFactories: protoFactories(),
+		CheckDestroy:             checkVMGone(srv),
+		Steps: []resource.TestStep{
+			{Config: vmConfig(front.URL, "    boot_disk_size = 25", "")},
+			{
+				Config:      vmConfig(front.URL, "    boot_disk_size = 35", ""),
+				ExpectError: regexp.MustCompile(`did not resize the boot disk`),
 			},
 		},
 	})
@@ -463,49 +550,26 @@ func TestAccVM_clientSideSettingsDoNotReapplyTheVM(t *testing.T) {
 	})
 }
 
-func TestAccVM_passwordIsWriteOnly(t *testing.T) {
+// There is no password attribute: an SSH key is the way to log in.
+func TestAccVM_passwordIsNotAnArgument(t *testing.T) {
 	srv, _ := newVMMock(t, vmapi.Options{})
-	cfg := func(password string) string {
-		return providerBlock(srv.URL) + fmt.Sprintf(`
+	resource.Test(t, resource.TestCase{
+		ProtoV6ProviderFactories: protoFactories(),
+		Steps: []resource.TestStep{{
+			Config: providerBlock(srv.URL) + fmt.Sprintf(`
 resource "gpupaas_virtual_machine" "v" {
   metadata = { name = "v1", project = %q, workspace = %q }
   spec = {
     type           = "vm-small"
     preset         = "Small"
     image          = "ubuntu-22"
-    guest_password = %q
+    guest_password = "secret"
   }
 }
-`, testProject, vmWorkspace, password)
-	}
-	rawPassword := func(want string) resource.TestCheckFunc {
-		return func(_ *terraform.State) error {
-			sp := srv.RawSpec(testProject, vmWorkspace, "v1")
-			if sp == nil {
-				return fmt.Errorf("virtual machine v1 does not exist on the API")
-			}
-			if sp.GuestPassword != want {
-				return fmt.Errorf("password on the API differs from the configured one")
-			}
-			return nil
-		}
-	}
-	resource.Test(t, resource.TestCase{
-		ProtoV6ProviderFactories: protoFactories(),
-		CheckDestroy:             checkVMGone(srv),
-		Steps: []resource.TestStep{
-			{
-				// A password is enough to log in; no key is needed. The API never returns it, and the plan
-				// after apply must still be empty.
-				Config: cfg("first-secret"),
-				Check: resource.ComposeAggregateTestCheckFunc(
-					rawPassword("first-secret"),
-					resource.TestCheckResourceAttr(vmAddr, "spec.guest_password", "first-secret"),
-					resource.TestCheckNoResourceAttr(vmAddr, "spec.ssh_key"),
-				),
-			},
-			{Config: cfg("second-secret"), Check: rawPassword("second-secret")},
-		},
+`, testProject, vmWorkspace),
+			PlanOnly:    true,
+			ExpectError: regexp.MustCompile(`(?s)Unsupported attribute|Invalid Attribute|guest_password`),
+		}},
 	})
 }
 
@@ -571,7 +635,7 @@ func TestAccVM_planTimeValidation(t *testing.T) {
 		{"gpu count on a cpu sku", noPreset("vm-small", "    cpu_count = \"3\"\n    memory = \"3\"\n    gpu_count = \"1\""), `is not a GPU SKU`},
 		{"gpu count alone", noPreset("vm-gpu", `    gpu_count = "1"`), `cpu_count and memory go together`},
 		{"public ip off on an always sku", with("vm-always", "    assign_public_ip = false"), `always assigns a public IP`},
-		{"no way to log in", strings.Replace(vmConfig(srv.URL, "", ""), `ssh_key = "mine"`, "", 1), `Set spec.ssh_key, spec.guest_password, or both`},
+		{"no way to log in", strings.Replace(vmConfig(srv.URL, "", ""), `ssh_key = "mine"`, "", 1), `Missing authentication method`},
 		{"desired action", vmConfig(srv.URL, "", `  desired_action = "explode"`), `value must be one of`},
 	}
 	var steps []resource.TestStep

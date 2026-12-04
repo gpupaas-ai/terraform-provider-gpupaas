@@ -69,6 +69,9 @@ func (r *vmResource) ModifyPlan(ctx context.Context, req resource.ModifyPlanRequ
 	if req.Plan.Raw.IsNull() || r.pd == nil {
 		return
 	}
+	keepStableOnUpdate(ctx, req, resp, vmStableStatus...)
+	keepPublicIPWhenUnchanged(ctx, req, resp)
+	clearRemovedMetadata(ctx, req, resp)
 	var plan, cfg vmResourceModel
 	resp.Diagnostics.Append(decodePlan(ctx, req.Plan, &plan)...)
 	resp.Diagnostics.Append(decodeConfig(ctx, req.Config, &cfg)...)
@@ -85,12 +88,12 @@ func (r *vmResource) ModifyPlan(ctx context.Context, req resource.ModifyPlanRequ
 		prior = &state.Spec
 	}
 	root := path.Root("spec")
-	var sshKey, password types.String
+	var sshKey types.String
 	resp.Diagnostics.Append(req.Plan.GetAttribute(ctx, root.AtName("ssh_key"), &sshKey)...)
-	resp.Diagnostics.Append(req.Plan.GetAttribute(ctx, root.AtName("guest_password"), &password)...)
-	if prior == nil && !set(sshKey) && !set(password) && !planCredentialPending(ctx, req.Plan, "ssh_key", "guest_password") {
-		resp.Diagnostics.AddAttributeError(root, "No way to log in",
-			"Set spec.ssh_key, spec.guest_password, or both: the platform needs at least one to create the VM.")
+	if prior == nil && !set(sshKey) && !planCredentialPending(ctx, req.Plan, "ssh_key") {
+		resp.Diagnostics.AddAttributeError(root, "Missing authentication method",
+			"spec.ssh_key is not set. A virtual machine needs an SSH key to be able to log in, so the platform cannot create it without one. "+
+				"Set spec.ssh_key to the name of an SSH key of the workspace, for example ssh_key = \"my-key\" (create one with gpupaas_ssh_key).")
 	}
 	if set(cfg.Spec.Preset) && (set(cfg.Spec.CPUCount) || set(cfg.Spec.Memory) || set(cfg.Spec.GPUCount)) {
 		resp.Diagnostics.AddAttributeError(root.AtName("preset"), "Preset and size both set",
@@ -300,6 +303,12 @@ func validateVMAgainstProfile(s vmSpecModel, prior *vmSpecModel, p *apiv1.VMProf
 		diags.AddAttributeError(root.AtName("gpu_count"), "GPU count required", fmt.Sprintf("SKU %q has GPUs: set spec.preset or spec.gpu_count.", name))
 	}
 
+	// A disk can grow but not shrink: refuse at plan time instead of replacing the VM and losing its data.
+	if size := s.BootDiskSize; !size.IsNull() && !size.IsUnknown() && prior != nil && !prior.BootDiskSize.IsNull() && !prior.BootDiskSize.IsUnknown() &&
+		size.ValueInt64() < prior.BootDiskSize.ValueInt64() {
+		diags.AddAttributeError(root.AtName("boot_disk_size"), "Boot disk cannot be decreased",
+			fmt.Sprintf("The VM's boot disk is %d GB and the configuration asks for %d GB. A disk can only be increased. To go smaller, destroy the VM and create it again with the smaller size (its data is lost).", prior.BootDiskSize.ValueInt64(), size.ValueInt64()))
+	}
 	if size := s.BootDiskSize; !size.IsNull() && !size.IsUnknown() && p.Spec.BootDisk != nil && (prior == nil || prior.BootDiskSize.ValueInt64() != size.ValueInt64()) {
 		lo, okLo := numeric(p.Spec.BootDisk.MinSize)
 		hi, okHi := numeric(p.Spec.BootDisk.MaxSize)

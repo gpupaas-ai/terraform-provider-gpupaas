@@ -58,7 +58,7 @@ func TestBuildVMSendsTheResolvedSizeAndSnakeCaseSpec(t *testing.T) {
 		Metadata: MetadataModel{Name: types.StringValue("v1"), Project: types.StringValue("p"), Workspace: types.StringValue("w")},
 		Spec: vmSpecModel{
 			Type: types.StringValue("vm-test"), Preset: types.StringValue("Big"), Image: types.StringValue("ubuntu"), SSHKey: types.StringValue("k"),
-			GuestPassword: types.StringValue("pw"), BootDiskSize: types.Int64Value(25), AssignPublicIP: types.BoolValue(true),
+			BootDiskSize: types.Int64Value(25), AssignPublicIP: types.BoolValue(true),
 		},
 	}
 	var diags diag.Diagnostics
@@ -67,7 +67,7 @@ func TestBuildVMSendsTheResolvedSizeAndSnakeCaseSpec(t *testing.T) {
 		t.Fatal(diags)
 	}
 	s := obj.Spec
-	if s.Type != "vm-test" || s.CPUCount != "8" || s.Memory != "16" || s.Image != "ubuntu" || s.SSHKey != "k" || s.GuestPassword != "pw" || s.BootDiskSize != 25 || !s.AssignPublicIP {
+	if s.Type != "vm-test" || s.CPUCount != "8" || s.Memory != "16" || s.Image != "ubuntu" || s.SSHKey != "k" || s.GuestPassword != "" || s.BootDiskSize != 25 || !s.AssignPublicIP {
 		t.Fatalf("spec = %+v", s)
 	}
 	if s.Sharing == nil || s.Sharing.ShareMode != "None" {
@@ -107,7 +107,7 @@ func TestBuildVMOnUpdateKeepsWhatThePlatformHolds(t *testing.T) {
 		t.Fatalf("unchanged user data must keep the platform's encoded form, got %q", obj.Spec.UserData)
 	}
 	if obj.Spec.GuestPassword != "" {
-		t.Fatal("the password is only sent when it changed")
+		t.Fatal("a password must never be sent")
 	}
 	if sameVMRequest(obj, current) {
 		t.Fatal("a security group change must be sent")

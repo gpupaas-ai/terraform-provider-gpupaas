@@ -8,7 +8,7 @@ data "gpupaas_virtual_machine_sku" "small" {
 # gpupaas_ssh_key resources, or in the console.
 
 # One VM from the SKU. Creating it provisions the VM on a host of the SKU's datacenter and waits until it
-# runs. Changing `type`, `image`, the size or the boot disk replaces the VM.
+# runs. Changing `type`, `image` or the size replaces the VM; the boot disk can be increased in place (not decreased).
 resource "gpupaas_virtual_machine" "demo" {
   metadata = {
     name      = "demo-vm"
@@ -35,6 +35,11 @@ resource "gpupaas_virtual_machine" "demo" {
   # Power actions: "start" and "stop" run when the VM is not already in that state, "reboot" runs when
   # the value changes. Leave unset or "none" to do nothing.
   # desired_action = "stop"
+
+  # After a failed day-2 operation the plan can say "No changes", because the platform keeps the requested
+  # configuration. To send it again, set this (or change it) to any new string and apply; the same value does nothing.
+  # Do not use a value that changes on every plan, such as timestamp().
+  # redeploy_trigger = "2026-12-02T15:04:05Z"
 
   timeouts = {
     create = "45m"

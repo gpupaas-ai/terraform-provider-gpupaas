@@ -37,16 +37,14 @@ func plannedBM() bareMetalResourceModel {
 	}
 }
 
-func TestBuildBareMetalCreateSendsThePasswordAndDefaultsSharing(t *testing.T) {
+func TestBuildBareMetalCreateSendsTheSSHKeyAndDefaultsSharing(t *testing.T) {
 	plan := plannedBM()
-	plan.Spec.SSHKey = types.StringNull()
-	plan.Spec.UserPassword = str("pw")
 	var d diag.Diagnostics
 	obj := buildBareMetal(context.Background(), plan, nil, nil, &d)
 	if d.HasError() {
 		t.Fatal(d)
 	}
-	if obj.Spec.UserPassword != "pw" || obj.Spec.Type != "bm-l40s" || obj.Spec.Image != "ubuntu-22" || obj.Spec.UserData != "#cloud-config" {
+	if obj.Spec.SSHKey != "mine" || obj.Spec.UserPassword != "" || obj.Spec.Type != "bm-l40s" || obj.Spec.Image != "ubuntu-22" || obj.Spec.UserData != "#cloud-config" {
 		t.Fatalf("spec = %+v", obj.Spec)
 	}
 	if obj.Spec.Sharing == nil || obj.Spec.Sharing.ShareMode != "None" {
@@ -57,12 +55,11 @@ func TestBuildBareMetalCreateSendsThePasswordAndDefaultsSharing(t *testing.T) {
 func TestBuildBareMetalUpdateKeepsWhatThePlatformHoldsAndIsQuietWhenNothingChanged(t *testing.T) {
 	cur := serverBareMetal()
 	plan := plannedBM()
-	plan.Spec.UserPassword = str("pw")
-	prior := plan.Spec // the state the plan was made against: same password, same user data
+	prior := plan.Spec // the state the plan was made against: same user data
 	var d diag.Diagnostics
 	obj := buildBareMetal(context.Background(), plan, &prior, cur, &d)
 	if obj.Spec.UserPassword != "" {
-		t.Fatal("an unchanged password was sent again")
+		t.Fatal("a password must never be sent")
 	}
 	// User data comes back in the platform's own encoding: an unchanged value keeps it.
 	if obj.Spec.UserData != "I2Nsb3VkLWNvbmZpZw==" {
@@ -81,11 +78,7 @@ func TestBuildBareMetalUpdateKeepsWhatThePlatformHoldsAndIsQuietWhenNothingChang
 		t.Fatal("nothing changed but the request differs from what the platform holds")
 	}
 
-	// A new password, new user data, or a changed field is a real change.
-	plan.Spec.UserPassword = str("other")
-	if o := buildBareMetal(context.Background(), plan, &prior, cur, &d); o.Spec.UserPassword != "other" || sameBareMetalRequest(o, cur) {
-		t.Fatal("a changed password was not sent")
-	}
+	// New user data or a changed field is a real change.
 	plan = plannedBM()
 	plan.Spec.UserData = str("#new")
 	if o := buildBareMetal(context.Background(), plan, &prior, cur, &d); o.Spec.UserData != "#new" || sameBareMetalRequest(o, cur) {
@@ -115,15 +108,13 @@ func TestBareMetalModelFromServer(t *testing.T) {
 	ctx := context.Background()
 
 	// Create/update: configured values stay, computed ones come from the platform, default
-	// sharing is not shown, the password and user data stay as configured.
+	// the user data stays as configured.
 	base := bareMetalResourceModel{
 		Metadata: MetadataModel{Name: str("b1"), Project: str("p"), Workspace: str("ws")},
 		Spec: bareMetalSpecModel{
-			Type: str("bm-l40s"), Image: str("ubuntu-22"), SSHKey: str("mine"), UserPassword: str("pw"), UserData: str("#cloud-config"),
+			Type: str("bm-l40s"), Image: str("ubuntu-22"), SSHKey: str("mine"), UserData: str("#cloud-config"),
 			Datacenter: types.StringNull(), VPC: types.StringNull(), Subnet: types.StringNull(),
 			AssignPublicIP: types.BoolNull(), ContractTerm: types.Int64Null(),
-			// decodeState hands an unset block back as an object whose attributes are all null
-			Sharing: &SharingModel{ShareMode: types.StringNull(), Workspaces: types.ListNull(types.StringType), Projects: types.ListNull(projectSharingObjectType)},
 		},
 	}
 	out := bareMetalModelFromServer(ctx, base, serverBareMetal(), true, &d)
@@ -134,11 +125,8 @@ func TestBareMetalModelFromServer(t *testing.T) {
 	if s.Datacenter.ValueString() != "dc1" || s.GPUName.ValueString() != "L40S" || s.ProvisionerType.ValueString() != "bcm" || s.ComputeInstanceID.ValueString() != "ci-1" {
 		t.Fatalf("computed fields = %+v", s)
 	}
-	if s.Sharing != nil {
-		t.Fatalf("default sharing shown: %+v", s.Sharing)
-	}
-	if s.UserPassword.ValueString() != "pw" || s.UserData.ValueString() != "#cloud-config" {
-		t.Fatalf("write-only/encoded fields changed: password=%v userdata=%v", s.UserPassword.IsNull(), s.UserData)
+	if s.UserData.ValueString() != "#cloud-config" {
+		t.Fatalf("encoded field changed: userdata=%v", s.UserData)
 	}
 	if !s.VPC.IsNull() || !s.Subnet.IsNull() {
 		t.Fatal("empty server values must be null, not unknown")
@@ -163,14 +151,6 @@ func TestBareMetalModelFromServer(t *testing.T) {
 	imp := bareMetalModelFromServer(ctx, bareMetalResourceModel{Metadata: MetadataModel{Name: str("b1"), Project: str("p"), Workspace: str("ws")}}, serverBareMetal(), true, &d)
 	if imp.Spec.Type.ValueString() != "bm-l40s" || imp.Spec.Image.ValueString() != "ubuntu-22" || imp.Spec.SSHKey.ValueString() != "mine" || imp.Spec.UserData.ValueString() != "I2Nsb3VkLWNvbmZpZw==" {
 		t.Fatalf("import = %+v", imp.Spec)
-	}
-
-	// Non-default sharing is shown even when none was configured (someone shared it).
-	shared := serverBareMetal()
-	shared.Spec.Sharing = &apiv1.DevSharingSpec{ShareMode: "ALL_WORKSPACES"}
-	out = bareMetalModelFromServer(ctx, base, shared, true, &d)
-	if out.Spec.Sharing == nil || out.Spec.Sharing.ShareMode.ValueString() != "ALL_WORKSPACES" {
-		t.Fatalf("sharing = %+v", out.Spec.Sharing)
 	}
 }
 
@@ -271,7 +251,7 @@ func TestValidateBareMetalAgainstProfileOnlyWarnsAboutUnchangedValues(t *testing
 	}
 }
 
-// Secrets must be hidden in plans and CLI output: the password, and the cloud-init script, which
+// Secrets must be hidden in plans and CLI output: the cloud-init script, which
 // commonly carries credentials (the platform's own node cloud-init embeds them).
 func TestBareMetalSecretAttributesAreSensitive(t *testing.T) {
 	var resp resource.SchemaResponse
@@ -280,7 +260,7 @@ func TestBareMetalSecretAttributesAreSensitive(t *testing.T) {
 	if !ok {
 		t.Fatal("spec is not a nested attribute")
 	}
-	for _, name := range []string{"user_password", "user_data"} {
+	for _, name := range []string{"user_data"} {
 		a, ok := spec.Attributes[name].(schema.StringAttribute)
 		if !ok || !a.Sensitive {
 			t.Errorf("spec.%s must be sensitive", name)

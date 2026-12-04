@@ -19,6 +19,7 @@ import (
 	"github.com/hashicorp/terraform-plugin-framework/resource/schema/planmodifier"
 	"github.com/hashicorp/terraform-plugin-framework/resource/schema/stringdefault"
 	"github.com/hashicorp/terraform-plugin-framework/resource/schema/stringplanmodifier"
+	"github.com/hashicorp/terraform-plugin-framework/schema/validator"
 	"github.com/hashicorp/terraform-plugin-framework/types"
 
 	"github.com/gpupaas-ai/terraform-provider-gpupaas/internal/client"
@@ -63,18 +64,13 @@ func (r *mksClusterResource) Schema(_ context.Context, _ resource.SchemaRequest,
 	useState := []planmodifier.String{stringplanmodifier.UseStateForUnknown()}
 	groupAttrs := func(isControlPlane bool) map[string]schema.Attribute {
 		attrs := map[string]schema.Attribute{
-			"datacenter": schema.StringAttribute{Optional: true, MarkdownDescription: "Datacenter of the nodes. Nodes are always placed in the cluster's `location`, so this must be left out or equal to it: a per-pool datacenter is not supported."},
-			"os_image":   schema.StringAttribute{Optional: true, MarkdownDescription: "Operating system image, one of the profile's images. Defaults to the profile's default image. Changing it on an existing pool re-images the pool's nodes (a rolling replacement)."},
-			"sku_name":   schema.StringAttribute{Optional: true, MarkdownDescription: "Compute SKU for the nodes (a bare-metal or VM profile name), one of the profile's SKUs. Defaults to the profile's default SKU. The GPU model and the GPU count per node come from the SKU (for a VM SKU from the preset whose name is the `sku_name`); a pool cannot choose them."},
+			"datacenter": schema.StringAttribute{Optional: true, MarkdownDescription: "Datacenter of the nodes. Nodes are always placed in the cluster's `spec.location`, so leave this out (or set it equal to `spec.location`): a per-pool datacenter is not supported."},
+			"os_image":   schema.StringAttribute{Required: true, MarkdownDescription: "Operating system image, one of the profile's images. Changing it on an existing pool re-images the pool's nodes (a rolling replacement)."},
+			"sku_name":   schema.StringAttribute{Required: true, MarkdownDescription: "Compute SKU for the nodes (a bare-metal or VM profile name), one of the profile's SKUs. The GPU model and the GPU count per node come from the SKU (for a VM SKU from the preset whose name is the `sku_name`); a pool cannot choose them."},
 			"sku_type":   schema.StringAttribute{Optional: true, MarkdownDescription: "`BMAAS` (bare metal) or `VMAAS` (virtual machines). The platform stamps it from the SKU."},
-			"ssh_key": schema.StringAttribute{
-				Optional: true,
-				MarkdownDescription: "Name of an existing SSH key resource of the workspace to install on the nodes; an inline public key is not accepted. " +
-					"The platform installs one key per cluster: when pools name different keys, the control plane's key is used.",
-			},
 			"network": schema.SingleNestedAttribute{
-				Optional: true,
-				MarkdownDescription: "VPC, subnet and security group of the nodes. Controllers that place nodes per pool require `vpc` and `subnet` for every new pool. " +
+				Required: true,
+				MarkdownDescription: "VPC, subnet and security group of the nodes. `vpc` and `subnet` are required for every group. " +
 					"The network is fixed once the pool exists: to use another one, add a new pool and remove the old one.",
 				Attributes: map[string]schema.Attribute{
 					"vpc":            schema.StringAttribute{Required: true, MarkdownDescription: "Name of the VPC."},
@@ -91,14 +87,51 @@ func (r *mksClusterResource) Schema(_ context.Context, _ resource.SchemaRequest,
 				Optional:            true,
 				MarkdownDescription: "Give the nodes a public IP. The platform assigns public IPs to all worker nodes or to none, so every worker pool must carry the same value.",
 			},
-			"user_password": schema.StringAttribute{
-				Optional:  true,
-				Sensitive: true,
-				MarkdownDescription: "Login password of the nodes (alternative to `ssh_key`). The platform never returns it, so Terraform cannot detect a change made elsewhere. " +
-					"After an `import`, a configured password counts as a change and is sent on the next apply, which redeploys the cluster.",
-			},
+		}
+		// Labels, annotations and taints of the nodes of the group (the control plane and every pool).
+		attrs["labels"] = schema.MapAttribute{Optional: true, ElementType: types.StringType, MarkdownDescription: "Kubernetes labels of the group's nodes. The map replaces the group's labels."}
+		attrs["annotations"] = schema.MapAttribute{Optional: true, ElementType: types.StringType, MarkdownDescription: "Kubernetes annotations of the group's nodes. The map replaces the group's annotations."}
+		attrs["taints"] = schema.ListNestedAttribute{
+			Optional:            true,
+			MarkdownDescription: "Kubernetes taints of the group's nodes. The list replaces the group's taints.",
+			NestedObject: schema.NestedAttributeObject{Attributes: map[string]schema.Attribute{
+				"key":    schema.StringAttribute{Required: true},
+				"value":  schema.StringAttribute{Optional: true},
+				"effect": schema.StringAttribute{Required: true, MarkdownDescription: "`NoSchedule`, `PreferNoSchedule` or `NoExecute`."},
+			}},
 		}
 		if isControlPlane {
+			attrs["dedicated"] = schema.BoolAttribute{
+				Optional:            true,
+				MarkdownDescription: "Dedicate the control plane: workloads do not run on it, so the cluster needs at least one worker pool (the plan fails with none).",
+			}
+			overrideAttrs := func(component string) schema.Attribute {
+				return schema.SingleNestedAttribute{
+					Optional:            true,
+					MarkdownDescription: "Extra arguments and volumes of the " + component + ".",
+					Attributes: map[string]schema.Attribute{
+						"extra_args":          schema.MapAttribute{Optional: true, ElementType: types.StringType, MarkdownDescription: "Extra command-line arguments, flag name (without dashes) to value."},
+						"extra_volumes":       schema.StringAttribute{Optional: true, MarkdownDescription: "Extra volumes, as YAML text, in the form the platform stores them."},
+						"extra_volume_mounts": schema.StringAttribute{Optional: true, MarkdownDescription: "Extra volume mounts, as YAML text, in the form the platform stores them."},
+					},
+				}
+			}
+			attrs["component_overrides"] = schema.SingleNestedAttribute{
+				Optional:            true,
+				MarkdownDescription: "Customize the control-plane components. Arguments set outside Terraform (in the console) are kept.",
+				Attributes: map[string]schema.Attribute{
+					"kube_apiserver":          overrideAttrs("kube-apiserver"),
+					"kube_controller_manager": overrideAttrs("kube-controller-manager"),
+					"kube_scheduler":          overrideAttrs("kube-scheduler"),
+				},
+			}
+			// The platform installs one key per cluster, for every node, so only the control plane carries it; a
+			// worker pool has no such attribute. There is no password attribute: an SSH key is the way to log in.
+			attrs["ssh_key"] = schema.StringAttribute{
+				Required: true,
+				MarkdownDescription: "Name of an existing SSH key resource of the workspace to install on every node of the cluster (the control plane and all worker pools); an inline public key is not accepted. " +
+					"This is the way to log in to the nodes: there is no password attribute.",
+			}
 			attrs["node_count"] = schema.Int64Attribute{Required: true, MarkdownDescription: "Number of control-plane nodes: `1`, or `3` for high availability. It cannot change once the cluster exists."}
 			attrs["name"] = schema.StringAttribute{Optional: true, Computed: true, Default: stringdefault.StaticString("control-plane"), MarkdownDescription: "Name of the control-plane group."}
 			attrs["scaling_mode"] = schema.StringAttribute{Optional: true, Computed: true, Default: stringdefault.StaticString("manual"), MarkdownDescription: "Scaling mode; the control plane is always `manual`."}
@@ -112,18 +145,16 @@ func (r *mksClusterResource) Schema(_ context.Context, _ resource.SchemaRequest,
 			attrs["name"] = schema.StringAttribute{Required: true, MarkdownDescription: "Name of the worker pool. It identifies the pool: renaming one removes it and adds a new one."}
 			attrs["scaling_mode"] = schema.StringAttribute{Optional: true, Computed: true, Default: stringdefault.StaticString("manual"), MarkdownDescription: "`manual` (a fixed `node_count`, the default) or `automatic` (between `min_nodes` and `max_nodes`)."}
 			attrs["min_nodes"] = schema.Int64Attribute{Optional: true, MarkdownDescription: "Smallest size of an automatic pool. Only with `scaling_mode = \"automatic\"`."}
-			attrs["max_nodes"] = schema.Int64Attribute{Optional: true, MarkdownDescription: "Largest size of an automatic pool. Only with `scaling_mode = \"automatic\"`."}
-			attrs["labels"] = schema.MapAttribute{Optional: true, ElementType: types.StringType, MarkdownDescription: "Kubernetes labels of the pool's nodes. The map replaces the pool's labels."}
-			attrs["annotations"] = schema.MapAttribute{Optional: true, ElementType: types.StringType, MarkdownDescription: "Kubernetes annotations of the pool's nodes. The map replaces the pool's annotations."}
-			attrs["taints"] = schema.ListNestedAttribute{
-				Optional:            true,
-				MarkdownDescription: "Kubernetes taints of the pool's nodes. The list replaces the pool's taints.",
-				NestedObject: schema.NestedAttributeObject{Attributes: map[string]schema.Attribute{
-					"key":    schema.StringAttribute{Required: true},
-					"value":  schema.StringAttribute{Optional: true},
-					"effect": schema.StringAttribute{Required: true, MarkdownDescription: "`NoSchedule`, `PreferNoSchedule` or `NoExecute`."},
-				}},
+			attrs["kubernetes_version"] = schema.StringAttribute{
+				Optional: true,
+				Computed: true,
+				MarkdownDescription: "Kubernetes version of the pool's nodes, for example `1.35` (the platform resolves the latest patch) or `v1.35.4`. " +
+					"A pool is upgraded on its own: set this to the next minor version. A pool is never above the control plane (`spec.kubernetes_version`), never more than three minor versions below it, " +
+					"moves one minor version at a time and never down. Left out, the pool stays at the version it runs (shown here), so raising `spec.kubernetes_version` upgrades the control plane only; " +
+					"to upgrade the whole cluster, set the pool versions in the same apply. A new pool is created at the control plane's version. " +
+					"Needs a controller that keeps a version per pool.",
 			}
+			attrs["max_nodes"] = schema.Int64Attribute{Optional: true, MarkdownDescription: "Largest size of an automatic pool. Only with `scaling_mode = \"automatic\"`."}
 		}
 		return attrs
 	}
@@ -132,6 +163,7 @@ func (r *mksClusterResource) Schema(_ context.Context, _ resource.SchemaRequest,
 		MarkdownDescription: "A first-class managed Kubernetes cluster (MKS), created from a cluster profile (Kubernetes SKU). " +
 			"Creating the resource provisions the cluster and waits until it is running, which takes many minutes. " +
 			"The cluster is declarative: change `kubernetes_version` to upgrade it, and `worker_pools` (or their `node_count`) to resize it. " +
+			"On a controller that keeps a Kubernetes version per pool, the control plane and each worker pool upgrade independently: `kubernetes_version` is the control plane's, and a pool moves only when its own `kubernetes_version` is set. " +
 			"Use the `gpupaas_kubernetes_sku` data source to see which versions, SKUs, images and datacenters a profile allows; " +
 			"Terraform checks your values against the profile at plan time.",
 		Attributes: map[string]schema.Attribute{
@@ -151,13 +183,11 @@ func (r *mksClusterResource) Schema(_ context.Context, _ resource.SchemaRequest,
 					},
 					"kubernetes_version": schema.StringAttribute{
 						Required:            true,
-						MarkdownDescription: "Kubernetes version, for example `1.36` (the platform resolves the latest patch) or `v1.36.4`. Changing it upgrades the cluster.",
+						MarkdownDescription: "Kubernetes version, for example `1.36` (the platform resolves the latest patch) or `v1.36.4`. Changing it upgrades the cluster, or the control plane only on a controller that keeps a version per pool: the worker pools then stay where they are until their own `kubernetes_version` is set.",
 					},
 					"location": schema.StringAttribute{
-						Optional:            true,
-						Computed:            true,
-						PlanModifiers:       useState,
-						MarkdownDescription: "Datacenter the cluster is placed in. Defaults to the profile's datacenter.",
+						Required:            true,
+						MarkdownDescription: "Datacenter the cluster and all its nodes are placed in, one of the profile's datacenters.",
 					},
 					"blueprint": schema.SingleNestedAttribute{
 						Optional:      true,
@@ -194,6 +224,24 @@ func (r *mksClusterResource) Schema(_ context.Context, _ resource.SchemaRequest,
 						NestedObject:        schema.NestedAttributeObject{Attributes: groupAttrs(false)},
 					},
 					"tags": schema.MapAttribute{Optional: true, ElementType: types.StringType, MarkdownDescription: "Tags for the cluster."},
+					"extra_cloud_init": schema.StringAttribute{
+						Optional:   true,
+						Sensitive:  true,
+						Validators: []validator.String{base64Validator{what: "spec.extra_cloud_init"}, noShebangValidator{what: "spec.extra_cloud_init"}},
+						MarkdownDescription: "Shell commands run when each node of the cluster is bootstrapped, **base64-encoded**: the API takes it encoded and the provider sends it as written. " +
+							"Encode it in the configuration, for example `base64encode(file(\"init.sh\"))`; a value that is not valid base64 fails the plan. " +
+							"Write only the commands, **without a shebang line** (`#!/bin/bash`): the platform adds the shebang itself and places your commands and its own command after it, so a shebang of your own makes the user data fail and the plan refuses it. " +
+							"It is a script, not a cloud-config document. " +
+							"This differs from the `user_data` of a VM or bare-metal instance, which is plain text. " +
+							"It is one value for the whole cluster: the platform has no per-node or per-pool user data. Leave it out to keep the SKU default.",
+					},
+					"kubelet": schema.SingleNestedAttribute{
+						Optional:            true,
+						MarkdownDescription: "Kubelet settings of every node of the cluster.",
+						Attributes: map[string]schema.Attribute{
+							"extra_args": schema.MapAttribute{Optional: true, ElementType: types.StringType, MarkdownDescription: "Extra kubelet arguments, flag name (without dashes) to value, for example `maxpods = \"100\"`. Arguments set outside Terraform are kept."},
+						},
+					},
 					"contract_term": schema.StringAttribute{
 						Optional:            true,
 						Computed:            true,
@@ -202,12 +250,7 @@ func (r *mksClusterResource) Schema(_ context.Context, _ resource.SchemaRequest,
 					},
 				},
 			},
-			"force_destroy": schema.BoolAttribute{
-				Optional: true,
-				MarkdownDescription: "Remove the cluster record even if the platform cannot tear down its infrastructure (`DELETE ...?force=true`). " +
-					"Leave unset normally: a cluster that failed before anything was provisioned (status `error`, no nodes) is removed this way automatically. " +
-					"Set it only after checking that no machines are left behind.",
-			},
+			"redeploy_trigger": redeployTriggerAttribute("cluster"),
 			"timeouts": schema.SingleNestedAttribute{
 				Optional:            true,
 				MarkdownDescription: "Time limits as durations such as `45m`. Defaults: create 60m, update 60m, delete 30m.",
@@ -485,6 +528,8 @@ func waitForNodeList(ctx context.Context, read func() *apiv1.MKSNodeList, cluste
 }
 
 func (r *mksClusterResource) Create(ctx context.Context, req resource.CreateRequest, resp *resource.CreateResponse) {
+	defer func() { resp.Diagnostics.Append(recordMetadataUserSet(ctx, req.Config, resp.Private)...) }()
+	defer func() { resp.Diagnostics.Append(keepPlannedNullMetadata(ctx, req.Plan, &resp.State)...) }()
 	if r.pd == nil {
 		resp.Diagnostics.AddError("Provider not configured", "Provider data is nil; check provider configuration.")
 		return
@@ -554,6 +599,11 @@ func (r *mksClusterResource) Read(ctx context.Context, req resource.ReadRequest,
 }
 
 func (r *mksClusterResource) Update(ctx context.Context, req resource.UpdateRequest, resp *resource.UpdateResponse) {
+	defer func() { resp.Diagnostics.Append(recordMetadataUserSet(ctx, req.Config, resp.Private)...) }()
+	defer func() { resp.Diagnostics.Append(keepPlannedNullMetadata(ctx, req.Plan, &resp.State)...) }()
+	defer func() {
+		resp.Diagnostics.Append(keepPlannedStatus(ctx, req.Plan, &resp.State, append(append([]string{}, clusterStableStatus...), clusterUnchangedStatus...)...)...)
+	}()
 	if r.pd == nil {
 		return
 	}
@@ -587,7 +637,12 @@ func (r *mksClusterResource) Update(ctx context.Context, req resource.UpdateRequ
 	fillProfileDefaults(&obj.Spec, r.readClusterProfile(ctx, project, plan.Spec.ProfileName.ValueString()), r.sshKeyExists(ctx, project, workspace), &current.Spec)
 	// Tags have a route of their own that edits them in place, without a redeploy. A controller without it
 	// (404, 405, 501) gets the full update below.
-	if patch, ok := tagsOnlyPatch(obj, current); ok {
+	// A redeploy asked for with redeploy_trigger sends the full spec even when only tags changed or nothing did; the
+	// state keeps the previous trigger until the run has finished, so a failed redeploy shows again in the next plan.
+	redeploy := redeployRequested(plan.RedeployTrigger, state.RedeployTrigger)
+	interim := plan
+	interim.RedeployTrigger = state.RedeployTrigger
+	if patch, ok := tagsOnlyPatch(obj, current); ok && !redeploy {
 		stored, err := clusters.UpdateMetadata(ctx, name, patch)
 		switch {
 		case err == nil:
@@ -619,8 +674,8 @@ func (r *mksClusterResource) Update(ctx context.Context, req resource.UpdateRequ
 			return
 		}
 	}
-	if sameRequest(obj, current) {
-		// Only Terraform-side settings changed (timeouts, force_destroy): nothing to send, and
+	if !redeploy && sameRequest(obj, current) {
+		// Only Terraform-side settings changed (timeouts): nothing to send, and
 		// re-applying the cluster would start a redeploy.
 		resp.Diagnostics.Append(resp.State.Set(ctx, mksClusterModelFromServer(plan, current, r.nodesOf(ctx, project, name), true))...)
 		return
@@ -630,14 +685,19 @@ func (r *mksClusterResource) Update(ctx context.Context, req resource.UpdateRequ
 		handleAPIError(&resp.Diagnostics, err, "Update mks cluster", nil)
 		return
 	}
-	resp.Diagnostics.Append(resp.State.Set(ctx, mksClusterModelFromServer(plan, stored, nil, false))...)
+	resp.Diagnostics.Append(resp.State.Set(ctx, mksClusterModelFromServer(interim, stored, nil, false))...)
 
 	done, err := typed.WaitForMKSCluster(ctx, clusters, name, typed.MKSWaitOptions{Interval: pollInterval, Done: updateDone(ctx, hiddenInstances(r.pd, project, workspace), name, obj.Spec, priorFailed, priorTrigger), Stable: mksStableRunning})
 	if done != nil {
-		resp.Diagnostics.Append(resp.State.Set(ctx, mksClusterModelFromServer(plan, done, nil, false))...)
+		resp.Diagnostics.Append(resp.State.Set(ctx, mksClusterModelFromServer(interim, done, nil, false))...)
 	}
 	if err != nil {
 		r.addMKSFailure(ctx, &resp.Diagnostics, "Cluster update failed", project, workspace, name, err)
+		return
+	}
+	// A change to worker pools only leaves the cluster RUNNING: wait on the pools themselves.
+	if perr := waitForPoolVersions(ctx, clusters, name, poolVersionsMoved(obj.Spec, current.Spec)); perr != nil {
+		resp.Diagnostics.AddError("Pool upgrade did not finish", perr.Error())
 		return
 	}
 	nodes, err := r.waitForNodes(ctx, project, name, expectedNodes(obj.Spec))
@@ -668,20 +728,12 @@ func (r *mksClusterResource) Delete(ctx context.Context, req resource.DeleteRequ
 
 	name := state.Metadata.Name.ValueString()
 	clusters := r.clusters(state.Metadata.Project.ValueString(), state.Metadata.Workspace.ValueString())
-	force := state.ForceDestroy.ValueBool()
-	err := clusters.Delete(ctx, name, gpupaas.DeleteOptions{IgnoreNotFound: true, Force: force})
-	if err != nil && !force && strings.Contains(err.Error(), "force=true") {
-		// The platform refused to start a teardown and offers to remove just the record. That is
-		// safe only for a cluster that failed before provisioning anything.
-		project := state.Metadata.Project.ValueString()
-		cur, gerr := clusters.Get(ctx, name, gpupaas.GetOptions{})
-		nodes := r.nodesOf(ctx, project, name)
-		if gerr == nil && cur.Status.Phase() == apiv1.MKSPhaseError && nodes != nil && len(nodes.Items) == 0 {
-			err = clusters.Delete(ctx, name, gpupaas.DeleteOptions{IgnoreNotFound: true, Force: true})
-		} else {
-			resp.Diagnostics.AddError("Delete mks cluster failed", err.Error()+"\n\nIf no machines are left behind, set force_destroy = true on the resource, apply, and destroy again.")
-			return
-		}
+	// There is no forced delete here, neither an argument nor an automatic retry: the platform allows it for
+	// operations administrators only. A refusal that offers force=true is reported with what the user can do.
+	err := clusters.Delete(ctx, name, gpupaas.DeleteOptions{IgnoreNotFound: true})
+	if err != nil && strings.Contains(err.Error(), "force=true") {
+		resp.Diagnostics.AddError("Delete mks cluster failed", err.Error()+"\n\nIf the cluster is still provisioning, wait until it is running or has failed, then run terraform destroy again. If it failed before anything was created, only a platform administrator can remove it: a forced delete is available to administrators only.")
+		return
 	}
 	if err != nil {
 		handleAPIError(&resp.Diagnostics, err, "Delete mks cluster", nil)

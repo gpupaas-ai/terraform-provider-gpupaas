@@ -28,5 +28,5 @@ func protoFactories() map[string]func() (tfprotov6.ProviderServer, error) {
 }
 
 func providerBlock(url string) string {
-	return fmt.Sprintf("provider \"gpupaas\" {\n  endpoint = %q\n  token    = \"test\"\n}\n", url)
+	return fmt.Sprintf("provider \"gpupaas\" {\n  endpoint = %q\n  api_key  = \"test\"\n}\n", url)
 }

@@ -39,10 +39,10 @@ type GPUProvider struct {
 
 // providerModel matches the provider configuration block in HCL.
 type providerModel struct {
-	Endpoint  types.String `tfsdk:"endpoint"`
-	Token     types.String `tfsdk:"token"`
-	UserAgent types.String `tfsdk:"user_agent"`
-	Insecure  types.Bool   `tfsdk:"insecure"`
+	Endpoint types.String `tfsdk:"endpoint"`
+	// APIKey is the API key the console gives out.
+	APIKey   types.String `tfsdk:"api_key"`
+	Insecure types.Bool   `tfsdk:"insecure"`
 	// OrganizationID is sent as X-Organization-ID when set; partner-level API keys need it, organization-level keys do not.
 	OrganizationID types.String `tfsdk:"organization_id"`
 	// RequestTimeout limits one API request, not a whole operation.
@@ -51,12 +51,10 @@ type providerModel struct {
 
 // Environment variable suffixes; the brand adds its prefix (GPUPAAS_, ACME_, ...).
 const (
-	envEndpoint  = "ENDPOINT"
-	envToken     = "TOKEN"
-	envAPIKey    = "API_KEY"
-	envUserAgent = "USER_AGENT"
-	envInsecure  = "INSECURE"
-	envOrgID     = "ORGANIZATION_ID"
+	envEndpoint = "ENDPOINT"
+	envAPIKey   = "API_KEY"
+	envInsecure = "INSECURE"
+	envOrgID    = "ORGANIZATION_ID"
 
 	envRequestTimeout     = "REQUEST_TIMEOUT"
 	defaultRequestTimeout = 30 * time.Second
@@ -140,14 +138,10 @@ func (p *GPUProvider) Schema(_ context.Context, _ provider.SchemaRequest, resp *
 				Optional:            true,
 				MarkdownDescription: "Base URL of the GPU PaaS API. Defaults to `https://console.gpupaas.ai`. Falls back to `GPUPAAS_ENDPOINT`.",
 			},
-			"token": schema.StringAttribute{
+			"api_key": schema.StringAttribute{
 				Optional:            true,
 				Sensitive:           true,
-				MarkdownDescription: "API token used for authentication. Falls back to `GPUPAAS_API_KEY`, then `GPUPAAS_TOKEN`.",
-			},
-			"user_agent": schema.StringAttribute{
-				Optional:            true,
-				MarkdownDescription: "Custom User-Agent suffix appended to outbound API requests. Falls back to `GPUPAAS_USER_AGENT`.",
+				MarkdownDescription: "API key used for authentication: the key you copy from the console. Falls back to `GPUPAAS_API_KEY`.",
 			},
 			"organization_id": schema.StringAttribute{
 				Optional: true,
@@ -201,7 +195,6 @@ func (p *GPUProvider) Configure(ctx context.Context, req provider.ConfigureReque
 	}{
 		{"organization_id", config.OrganizationID.IsUnknown()},
 		{"insecure", config.Insecure.IsUnknown()},
-		{"user_agent", config.UserAgent.IsUnknown()},
 	} {
 		if u.unknown {
 			resp.Diagnostics.AddAttributeError(
@@ -211,11 +204,11 @@ func (p *GPUProvider) Configure(ctx context.Context, req provider.ConfigureReque
 			)
 		}
 	}
-	if config.Token.IsUnknown() {
+	if config.APIKey.IsUnknown() {
 		resp.Diagnostics.AddAttributeError(
-			path.Root("token"),
-			"Unknown token",
-			p.brand.Rewrite("The provider cannot create the API client because the token is unknown. Either set it explicitly or via GPUPAAS_API_KEY/GPUPAAS_TOKEN."),
+			path.Root("api_key"),
+			"Unknown api_key",
+			p.brand.Rewrite("The provider cannot create the API client because the API key is unknown. Either set it explicitly or via GPUPAAS_API_KEY."),
 		)
 	}
 	if resp.Diagnostics.HasError() {
@@ -224,14 +217,14 @@ func (p *GPUProvider) Configure(ctx context.Context, req provider.ConfigureReque
 
 	b := p.brand
 	endpoint := stringOrEnv(config.Endpoint, b.Env(envEndpoint), b.Endpoint)
-	token := firstNonEmpty(stringOrEmpty(config.Token), os.Getenv(b.Env(envAPIKey)), os.Getenv(b.Env(envToken)))
-	userAgent := stringOrEnv(config.UserAgent, b.Env(envUserAgent), b.UserAgent+"/"+p.version)
+	token := firstNonEmpty(stringOrEmpty(config.APIKey), os.Getenv(b.Env(envAPIKey)))
+	userAgent := b.UserAgent + "/" + p.version
 
 	if token == "" {
 		resp.Diagnostics.AddAttributeError(
-			path.Root("token"),
-			"Missing API token",
-			b.Rewrite("Set the `token` attribute or one of the GPUPAAS_API_KEY / GPUPAAS_TOKEN environment variables."),
+			path.Root("api_key"),
+			"Missing API key",
+			b.Rewrite("Set the `api_key` attribute or the GPUPAAS_API_KEY environment variable."),
 		)
 		return
 	}
@@ -318,6 +311,7 @@ func (p *GPUProvider) DataSources(_ context.Context) []func() datasource.DataSou
 		resources.NewBareMetalProfileDataSource,
 		resources.NewVMDataSource,
 		resources.NewVMProfileDataSource,
+		resources.NewVpcsDataSource,
 	}
 	return append(singular, resources.ListDataSources()...)
 }

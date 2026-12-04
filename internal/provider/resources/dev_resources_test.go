@@ -87,21 +87,6 @@ func TestSecurityGroupStateShowsDriftAndMissingRules(t *testing.T) {
 	}
 }
 
-func TestSecurityGroupStateTreatsDefaultSharingAsUnset(t *testing.T) {
-	base := securityGroupResourceModel{Metadata: scopedMetadataModel{Name: types.StringValue("g"), Project: types.StringValue("p")}}
-	srv := &apiv1.SecurityGroup{Metadata: apiv1.ObjectMeta{Name: "g"}, Spec: apiv1.SecurityGroupSpec{Sharing: &apiv1.DevSharingSpec{ShareMode: "None"}}}
-	var diags diag.Diagnostics
-	if got := securityGroupModelFromServer(context.Background(), base, srv, &diags); got.Spec.Sharing != nil {
-		t.Fatalf("the platform's default sharing must not show as a change: %+v", got.Spec.Sharing)
-	}
-	// a sharing block the user did set is kept as the platform returns it
-	base.Spec.Sharing = &SharingModel{ShareMode: types.StringValue("ALL_WORKSPACES")}
-	srv.Spec.Sharing = &apiv1.DevSharingSpec{ShareMode: "ALL_WORKSPACES"}
-	if got := securityGroupModelFromServer(context.Background(), base, srv, &diags); got.Spec.Sharing == nil || got.Spec.Sharing.ShareMode.ValueString() != "ALL_WORKSPACES" {
-		t.Fatalf("configured sharing lost: %+v", got.Spec.Sharing)
-	}
-}
-
 func TestSshKeyStateKeepsTheConfiguredKeyTextWhenOnlyTheCommentDiffers(t *testing.T) {
 	base := sshKeyResourceModel{
 		Metadata: scopedMetadataModel{Name: types.StringValue("k"), Project: types.StringValue("p")},

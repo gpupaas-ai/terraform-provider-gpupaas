@@ -5,8 +5,6 @@ import (
 	"testing"
 
 	apiv1 "github.com/gpupaas-ai/gpupaas-go/apis/v1alpha1"
-	"github.com/hashicorp/terraform-plugin-framework/attr"
-	"github.com/hashicorp/terraform-plugin-framework/diag"
 	"github.com/hashicorp/terraform-plugin-framework/types"
 )
 
@@ -90,75 +88,5 @@ func TestMetadataUserMetaObservedFromSDK(t *testing.T) {
 	opts := createdAttrs["options"].(types.Object)
 	if opts.IsNull() {
 		t.Fatalf("created_by.options must not be null")
-	}
-}
-
-func TestDevSharingRoundtrip(t *testing.T) {
-	t.Parallel()
-	ctx := context.Background()
-	var diags diag.Diagnostics
-
-	wsList, _ := types.ListValueFrom(ctx, types.StringType, []string{"ws-a", "ws-b"})
-	in := &SharingModel{
-		ShareMode:  types.StringValue("SPECIFIC_WORKSPACES"),
-		Workspaces: wsList,
-		Projects:   types.ListNull(projectSharingObjectType),
-	}
-	sdk := sharingToSDK(ctx, in, &diags)
-	if diags.HasError() {
-		t.Fatalf("unexpected diags: %v", diags)
-	}
-	if sdk == nil || sdk.ShareMode != "SPECIFIC_WORKSPACES" || len(sdk.Workspaces) != 2 {
-		t.Fatalf("sharingToSDK lost data: %+v", sdk)
-	}
-	back := sharingFromSDK(ctx, sdk, nil, &diags)
-	if diags.HasError() {
-		t.Fatalf("unexpected diags on FromSDK: %v", diags)
-	}
-	if back == nil || back.ShareMode.ValueString() != "SPECIFIC_WORKSPACES" {
-		t.Fatalf("sharingFromSDK lost share_mode: %+v", back)
-	}
-}
-
-func TestDevSharingNilPassthrough(t *testing.T) {
-	t.Parallel()
-	var diags diag.Diagnostics
-	if got := sharingToSDK(context.Background(), nil, &diags); got != nil {
-		t.Fatalf("sharingToSDK(nil) = %+v want nil", got)
-	}
-	if got := sharingFromSDK(context.Background(), nil, nil, &diags); got != nil {
-		t.Fatalf("sharingFromSDK(nil) = %+v want nil", got)
-	}
-}
-
-// A configured empty list, or the same list in another order, is what the state keeps when the platform holds the same
-// sharing: Terraform requires the state after an apply to equal the plan.
-func TestSharingFromSDKKeepsTheConfiguredFormWhenThePlatformHoldsTheSameSharing(t *testing.T) {
-	ctx := context.Background()
-	var diags diag.Diagnostics
-	configured := &SharingModel{
-		ShareMode:  types.StringValue("ALL_WORKSPACES"),
-		Workspaces: types.ListValueMust(types.StringType, nil),
-		Projects:   types.ListNull(projectSharingObjectType),
-	}
-	got := sharingFromSDK(ctx, &apiv1.DevSharingSpec{ShareMode: "ALL_WORKSPACES"}, configured, &diags)
-	if got == nil || got.Workspaces.IsNull() || len(got.Workspaces.Elements()) != 0 {
-		t.Fatalf("an empty configured list must stay an empty list: %+v", got)
-	}
-
-	ordered := &SharingModel{
-		ShareMode:  types.StringValue("SPECIFIC_WORKSPACES"),
-		Workspaces: types.ListValueMust(types.StringType, []attr.Value{types.StringValue("b"), types.StringValue("a")}),
-		Projects:   types.ListNull(projectSharingObjectType),
-	}
-	got = sharingFromSDK(ctx, &apiv1.DevSharingSpec{ShareMode: "SPECIFIC_WORKSPACES", Workspaces: []string{"a", "b"}}, ordered, &diags)
-	if first := got.Workspaces.Elements()[0].(types.String).ValueString(); first != "b" {
-		t.Fatalf("the configured order must be kept, got first element %q", first)
-	}
-
-	// a real difference is still reported as the platform has it
-	got = sharingFromSDK(ctx, &apiv1.DevSharingSpec{ShareMode: "SPECIFIC_WORKSPACES", Workspaces: []string{"a", "c"}}, ordered, &diags)
-	if got.Workspaces.Elements()[1].(types.String).ValueString() != "c" {
-		t.Fatalf("a different platform value must show as drift: %+v", got.Workspaces)
 	}
 }

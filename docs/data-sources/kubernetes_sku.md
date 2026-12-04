@@ -50,7 +50,7 @@ output "datacenters" {
 - `default_pod_subnet` (String)
 - `default_service_subnet` (String)
 - `default_ssh_key` (String)
-- `expose_ssh_key_choice` (Boolean) When true, a new cluster needs a node password or an SSH key (on the control plane or on a pool), unless the SKU has a default.
+- `expose_ssh_key_choice` (Boolean) True when the SKU lets the user choose how to log in to the nodes. The resource needs `ssh_key` on the control plane either way.
 - `has_default_user_password` (Boolean) True when the SKU holds a default node password (the platform never shows it).
 - `id` (String) The ID of this resource.
 - `supported_cnis` (Attributes List) (see [below for nested schema](#nestedatt--supported_cnis))

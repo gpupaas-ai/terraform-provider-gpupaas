@@ -46,6 +46,11 @@ resource "gpupaas_bare_metal_instance" "demo" {
   # "power_cycle" and "power_reset" run when the value changes. Leave unset or "none" to do nothing.
   # desired_action = "stop"
 
+  # After a failed day-2 operation the plan can say "No changes", because the platform keeps the requested
+  # configuration. To send it again, set this (or change it) to any new string and apply; the same value does nothing.
+  # Do not use a value that changes on every plan, such as timestamp().
+  # redeploy_trigger = "2026-12-02T15:04:05Z"
+
   timeouts = {
     create = "60m"
     delete = "30m"
@@ -73,6 +78,7 @@ output "login_user" {
 ### Optional
 
 - `desired_action` (String) A power action to run on the machine: `start`, `stop`, `power_cycle` (force power off and back on), `power_reset` (reset the hardware power state) or `reboot`. `start` and `stop` run only when the machine is not already in that power state; the other actions run when the value changes. An action runs during an apply that changes `desired_action`; Terraform does not undo a power change made outside Terraform. If an action fails, an error leaves the previous value in the state so the next apply retries it; on create it is only a warning, so the machine is not tainted. The platform decides which actions a machine accepts: its environment template lists them (the BCM node-provision template offers `start`, `stop`, `Power cycle`, `Power reset`, `Reinstall OS` and `Replace Instance`, and refuses `reboot`). When an action is refused the error lists what is accepted. Leave unset or `none` to do nothing.
+- `redeploy_trigger` (String) Forces the bare-metal instance to be redeployed with the configuration as it is now. Set it, or change it, to any string (a timestamp such as `2026-12-02T15:04:05Z` is the usual choice): the next apply sends the full configuration to the platform again and waits for the run, even when nothing else changed. Use it after a failed day-2 operation: the platform keeps the requested configuration, so the plan shows no changes although the bare-metal instance is not what you asked for. Changing the value again does it again; the same value does nothing. Removing the attribute does not redeploy. Do not set it to a value that changes on every plan (such as `timestamp()`), which would redeploy on every apply, and do not use it while an operation is still running. It has no effect on a create.
 - `timeouts` (Attributes) Time limits as durations such as `45m`. Defaults: create 60m, update 30m, delete 30m, action 20m. (see [below for nested schema](#nestedatt--timeouts))
 
 ### Read-Only
@@ -176,11 +182,9 @@ Optional:
 - `hss_storage` (String) Name of a high-speed shared filesystem storage to mount.
 - `object_storage` (String) Name of an object storage to attach.
 - `security_group` (String) Name of an existing security group of the workspace. Day-2: change it, or remove the attribute to detach the group, on a running machine (the console's Security Group edit); the machine is updated in place, not replaced. The platform re-runs the machine's workflow for about a minute.
-- `sharing` (Attributes) Resource sharing across workspaces or projects. (see [below for nested schema](#nestedatt--spec--sharing))
-- `ssh_key` (String) Name of an existing SSH key in the instance's workspace to install. Set this, `user_password`, or both.
+- `ssh_key` (String) Name of an existing SSH key in the instance's workspace to install: the way to log in to the machine. There is no password attribute.
 - `subnet` (String) Subnet of the VPC. Defaults to the SKU's subnet.
 - `user_data` (String, Sensitive) Cloud-init script as plain text; the platform encodes it. Kept as configured: the API's stored form is not compared. Marked sensitive because scripts often carry secrets (the platform's own cloud-init for cluster nodes embeds credentials), so it is hidden in plans and CLI output; it is still stored in the Terraform state, so protect the state.
-- `user_password` (String, Sensitive) Password for the machine's user. Write-only: the API never returns it, so Terraform cannot detect a change made elsewhere. It is sent on create and again only when you change it here. It is stored in the Terraform state, so protect the state.
 - `vpc` (String) VPC to attach the machine to. Defaults to the SKU's VPC.
 
 Read-Only:
@@ -188,31 +192,6 @@ Read-Only:
 - `compute_instance_id` (String) Identifier of the hidden compute instance behind the machine, which holds its workflow log.
 - `gpu_name` (String) GPU model, inherited from the SKU.
 - `provisioner_type` (String) How the platform provisions the machine: `bcm` or `non_bcm`.
-
-<a id="nestedatt--spec--sharing"></a>
-### Nested Schema for `spec.sharing`
-
-Required:
-
-- `share_mode` (String) Sharing mode (e.g. `ALL_WORKSPACES`, `SPECIFIC_WORKSPACES`, `SPECIFIC_PROJECTS`).
-
-Optional:
-
-- `projects` (Attributes List) Project sharing entries when `share_mode = SPECIFIC_PROJECTS`. (see [below for nested schema](#nestedatt--spec--sharing--projects))
-- `workspaces` (List of String) Workspaces shared with when `share_mode = SPECIFIC_WORKSPACES`.
-
-<a id="nestedatt--spec--sharing--projects"></a>
-### Nested Schema for `spec.sharing.projects`
-
-Required:
-
-- `name` (String)
-
-Optional:
-
-- `workspaces` (List of String)
-
-
 
 
 <a id="nestedatt--timeouts"></a>
@@ -232,19 +211,14 @@ Optional:
 Read-Only:
 
 - `action` (String) Last or in-flight operation: `deploy`, `start`, `stop`, `reboot`, `destroy`, ...
-- `gpus` (String)
 - `host_name` (String)
-- `memory_gib` (String)
-- `network` (String)
 - `phase` (String) Normalized status: `in_progress`, `running`, `stopped`, `failed`, `deleting`, `delete_pending`, ...
-- `platform` (String)
 - `power_state` (String) `running`, `stopped` or `unknown`.
 - `private_ip` (String)
 - `public_ip` (String)
 - `reason` (String)
 - `status` (String) Raw status as reported by the API.
 - `user_name` (String) User to log in as.
-- `vcpus` (String)
 
 ## Import
 
