@@ -182,10 +182,9 @@ Optional:
 - `hss_storage` (String) Name of a high-speed shared filesystem storage to mount.
 - `object_storage` (String) Name of an object storage to attach.
 - `security_group` (String) Name of an existing security group of the workspace. Day-2: change it, or remove the attribute to detach the group, on a running machine (the console's Security Group edit); the machine is updated in place, not replaced. The platform re-runs the machine's workflow for about a minute.
-- `ssh_key` (String) Name of an existing SSH key in the instance's workspace to install. Set this, `user_password`, or both.
+- `ssh_key` (String) Name of an existing SSH key in the instance's workspace to install: the way to log in to the machine. There is no password attribute.
 - `subnet` (String) Subnet of the VPC. Defaults to the SKU's subnet.
 - `user_data` (String, Sensitive) Cloud-init script as plain text; the platform encodes it. Kept as configured: the API's stored form is not compared. Marked sensitive because scripts often carry secrets (the platform's own cloud-init for cluster nodes embeds credentials), so it is hidden in plans and CLI output; it is still stored in the Terraform state, so protect the state.
-- `user_password` (String, Sensitive) Password for the machine's user. Write-only: the API never returns it, so Terraform cannot detect a change made elsewhere. It is sent on create and again only when you change it here. It is stored in the Terraform state, so protect the state.
 - `vpc` (String) VPC to attach the machine to. Defaults to the SKU's VPC.
 
 Read-Only:

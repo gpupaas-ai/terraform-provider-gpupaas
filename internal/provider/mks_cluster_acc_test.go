@@ -272,10 +272,9 @@ func TestAccMKSCluster_clientSideSettingsDoNotReapplyTheCluster(t *testing.T) {
 				},
 			},
 			{
-				// Only timeouts and force_destroy change: Terraform updates its state and sends nothing.
-				Config: clusterConfig(srv.URL, "1.36", "", "  force_destroy = true\n  timeouts = { create = \"30m\" }"),
+				// Only the timeouts change: Terraform updates its state and sends nothing.
+				Config: clusterConfig(srv.URL, "1.36", "", "  timeouts = { create = \"30m\" }"),
 				Check: resource.ComposeAggregateTestCheckFunc(
-					resource.TestCheckResourceAttr(mksAddr, "force_destroy", "true"),
 					resource.TestCheckResourceAttr(mksAddr, "status.phase", "running"),
 					func(_ *terraform.State) error {
 						if n := countMKS(srv, "POST "); n != posts {
@@ -317,7 +316,7 @@ resource "gpupaas_kubernetes_cluster" "c" {
     profile_name       = "mks-oneclick-1"
     kubernetes_version = "1.36"
     location           = "default-dc"
-    control_plane      = { node_count = 1, sku_name = "bmaas-test-1", os_image = "ubuntu-26", user_password = "Passw0rd!x", network = { vpc = "vpc-a", subnet = "sub-0" } }
+    control_plane      = { node_count = 1, sku_name = "bmaas-test-1", os_image = "ubuntu-26", ssh_key = "mine", network = { vpc = "vpc-a", subnet = "sub-0" } }
   }
 }
 `, testProject)
@@ -517,31 +516,58 @@ data "gpupaas_kubernetes_sku" "p" {
 func TestAccMKSCluster_failedCreateKeepsTheStoredClusterInState(t *testing.T) {
 	// The live API stores the cluster in ERROR and still fails the create call (for example
 	// when starting the provisioning fails). The cluster must stay tracked so it gets cleaned up.
-	srv, _ := newMKSMock(t, clusterapi.Options{})
+	srv, cs := newMKSMock(t, clusterapi.Options{})
 	srv.RejectAfterStore = func(string) string { return "volume backend is not reachable" }
+	cfg := clusterConfig(srv.URL, "1.36", "", "")
 	resource.Test(t, resource.TestCase{
 		ProtoV6ProviderFactories: protoFactories(),
 		CheckDestroy:             checkMKSGone(srv),
-		Steps: []resource.TestStep{{
-			Config:      clusterConfig(srv.URL, "1.36", "", ""),
-			ExpectError: errRe(`The platform kept the cluster in status "error"`),
-			Check:       func(_ *terraform.State) error { return nil },
-		}},
+		Steps: []resource.TestStep{
+			{
+				Config:      cfg,
+				ExpectError: errRe(`The platform kept the cluster in status "error"`),
+				Check:       func(_ *terraform.State) error { return nil },
+			},
+			{
+				// A cluster that failed before anything was created cannot be removed by the provider: the platform allows a
+				// forced delete for administrators only, and there is no forced delete here.
+				Config:      cfg,
+				Destroy:     true,
+				ExpectError: errRe(`only a platform administrator can remove it`),
+			},
+			{
+				// An administrator removes the record; the next destroy has nothing left to do.
+				PreConfig: func() { adminForceDelete(t, cs) },
+				Config:    cfg,
+				Destroy:   true,
+			},
+		},
 	})
+}
+
+// adminForceDelete does what an operations administrator does in the console: a forced delete of cluster c1.
+func adminForceDelete(t *testing.T, cs clientset.Interface) {
+	t.Helper()
+	if err := cs.V1alpha1().Workspaces(testProject).MKSClusters(mksWorkspace).Delete(context.Background(), "c1", gpupaas.DeleteOptions{IgnoreNotFound: true, Force: true}); err != nil {
+		t.Fatalf("forced delete: %v", err)
+	}
 }
 
 func TestAccMKSCluster_missingSSHKeyIsReportedByTheAPIAndCleanedUp(t *testing.T) {
 	// A key created in the same configuration has a known name but does not exist at plan time,
 	// so existence is not checked in the plan. The API rejects the create (and keeps the record in
 	// ERROR); the provider must report that and still be able to remove the cluster.
-	srv, _ := newMKSMock(t, clusterapi.Options{SSHKeys: []string{"other"}})
+	srv, cs := newMKSMock(t, clusterapi.Options{SSHKeys: []string{"other"}})
+	cfg := clusterConfig(srv.URL, "1.36", "", "") // uses ssh_key = "mine"
 	resource.Test(t, resource.TestCase{
 		ProtoV6ProviderFactories: protoFactories(),
 		CheckDestroy:             checkMKSGone(srv),
-		Steps: []resource.TestStep{{
-			Config:      clusterConfig(srv.URL, "1.36", "", ""), // uses ssh_key = "mine"
-			ExpectError: errRe(`SSH key "mine" doesn't exist`),
-		}},
+		Steps: []resource.TestStep{
+			{Config: cfg, ExpectError: errRe(`SSH key "mine" doesn't exist`)},
+			// The record stays in ERROR and the provider does not force-delete it: that needs an administrator.
+			{Config: cfg, Destroy: true, ExpectError: errRe(`only a platform administrator can remove it`)},
+			{PreConfig: func() { adminForceDelete(t, cs) }, Config: cfg, Destroy: true},
+		},
 	})
 }
 

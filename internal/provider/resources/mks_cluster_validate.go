@@ -99,35 +99,8 @@ func (r *mksClusterResource) ModifyPlan(ctx context.Context, req resource.Modify
 	}
 	if profile := r.readClusterProfile(ctx, plan.Metadata.Project.ValueString(), plan.Spec.ProfileName.ValueString()); profile != nil {
 		validateMKSAgainstProfileWithPrior(plan, prior, profile, &resp.Diagnostics)
-		// The pools may carry the login and are decoded as null when the list is only known after apply: do not
-		// judge access from a list that is not known yet.
-		if !planListPending(ctx, req.Plan, "spec", "worker_pools") {
-			validateMKSNodeAccess(plan, prior, profile, &resp.Diagnostics)
-		}
 		r.validateMKSBootDiskRanges(ctx, plan, prior, profile, &resp.Diagnostics)
 	}
-}
-
-// validateMKSNodeAccess requires a node password or an SSH key for a new cluster when the profile asks the user to
-// choose one (exposeSshKeyChoice) and has no default of its own. The platform installs one key per cluster, taken from
-// the control plane, so only the control plane carries one. An existing cluster is not checked: its access was settled when it
-// was created, and the platform never returns the password.
-func validateMKSNodeAccess(plan mksResourceModel, prior *mksResourceModel, p *apiv1.MKSClusterProfile, diags *diag.Diagnostics) {
-	if prior != nil || !p.Spec.ExposeSSHKeyChoice || p.Spec.DefaultSSHKey != "" || p.Spec.DefaultUserPassword != "" {
-		return
-	}
-	cp := plan.Spec.ControlPlane
-	if cp == nil || cp.Name.IsNull() {
-		return // the control plane is known only after apply: nothing to judge
-	}
-	has := func(key, password types.String) bool {
-		return key.IsUnknown() || password.IsUnknown() || set(key) || set(password)
-	}
-	if has(cp.SSHKey, cp.UserPassword) {
-		return
-	}
-	diags.AddAttributeError(path.Root("spec").AtName("control_plane"), "Node access is required",
-		fmt.Sprintf("Profile %q asks you to choose how to log in to the nodes and has no default. Set ssh_key (the name of an SSH key) or user_password on the control plane; it applies to every node of the cluster.", p.Metadata.Name))
 }
 
 // validateMKSDedicated: a dedicated control plane runs no workloads, so a cluster that asks for one needs a worker pool.

@@ -63,9 +63,8 @@ The control plane and every worker pool take, besides the SKU, image and size:
   plane; the cluster then needs at least one worker pool) and `component_overrides` (extra arguments and volumes of the
   kube-apiserver, kube-controller-manager and kube-scheduler). `spec.kubelet.extra_args` sets extra kubelet arguments for
   every node. Values set outside Terraform (in the console) are kept.
-- `ssh_key` and `user_password` are set on the control plane only and apply to every node of the cluster; a worker pool has
-  neither. `ssh_key` is the name of an SSH key resource, never the key itself. A new cluster needs one of the two when the SKU
-  asks for it (`expose_ssh_key_choice` of `gpupaas_kubernetes_sku`) and has no default.
+- `ssh_key` is required on the control plane and applies to every node of the cluster; a worker pool has none. It is the name of
+  an SSH key resource, never the key itself. There is no password attribute on any resource: an SSH key is the way to log in.
 - `datacenter` is optional and must equal the cluster's `location`: nodes are always placed there.
 
 Worker pools also take `labels`, `annotations`, `taints` and `scaling_mode = "automatic"` with `min_nodes` and `max_nodes`
@@ -101,7 +100,7 @@ yet proven on a live controller.
 | `gpupaas_kubernetes_cluster_kubeconfig` | `project`, optional `workspace`, `name` of the cluster |
 | `gpupaas_virtual_machine_sku`           | `project`, `name` (images, sizes, datacenters, boot disk range, public IP mode) |
 | `gpupaas_bare_metal_sku`                | `project`, `name` (images, datacenters, public IP policy) |
-| `gpupaas_kubernetes_sku`                | `project`, `name` (versions, CNIs, SKUs, images, datacenters, whether a node password or SSH key must be chosen) |
+| `gpupaas_kubernetes_sku`                | `project`, `name` (versions, CNIs, SKUs, images, datacenters, whether the SKU lets you choose how to log in) |
 | `gpupaas_kubernetes_sku_create_options` | `project`, `name`: what the SKU allows for the control plane and the workers (compute SKUs, images, shapes) |
 | `gpupaas_kubernetes_sku_capacity`       | `project`, `name`: the capacity left for the SKU, as JSON |
 | `gpupaas_kubernetes_versions`           | `project`: the Kubernetes versions the controller offers |

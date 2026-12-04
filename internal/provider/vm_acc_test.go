@@ -550,49 +550,26 @@ func TestAccVM_clientSideSettingsDoNotReapplyTheVM(t *testing.T) {
 	})
 }
 
-func TestAccVM_passwordIsWriteOnly(t *testing.T) {
+// There is no password attribute: an SSH key is the way to log in.
+func TestAccVM_passwordIsNotAnArgument(t *testing.T) {
 	srv, _ := newVMMock(t, vmapi.Options{})
-	cfg := func(password string) string {
-		return providerBlock(srv.URL) + fmt.Sprintf(`
+	resource.Test(t, resource.TestCase{
+		ProtoV6ProviderFactories: protoFactories(),
+		Steps: []resource.TestStep{{
+			Config: providerBlock(srv.URL) + fmt.Sprintf(`
 resource "gpupaas_virtual_machine" "v" {
   metadata = { name = "v1", project = %q, workspace = %q }
   spec = {
     type           = "vm-small"
     preset         = "Small"
     image          = "ubuntu-22"
-    guest_password = %q
+    guest_password = "secret"
   }
 }
-`, testProject, vmWorkspace, password)
-	}
-	rawPassword := func(want string) resource.TestCheckFunc {
-		return func(_ *terraform.State) error {
-			sp := srv.RawSpec(testProject, vmWorkspace, "v1")
-			if sp == nil {
-				return fmt.Errorf("virtual machine v1 does not exist on the API")
-			}
-			if sp.GuestPassword != want {
-				return fmt.Errorf("password on the API differs from the configured one")
-			}
-			return nil
-		}
-	}
-	resource.Test(t, resource.TestCase{
-		ProtoV6ProviderFactories: protoFactories(),
-		CheckDestroy:             checkVMGone(srv),
-		Steps: []resource.TestStep{
-			{
-				// A password is enough to log in; no key is needed. The API never returns it, and the plan
-				// after apply must still be empty.
-				Config: cfg("first-secret"),
-				Check: resource.ComposeAggregateTestCheckFunc(
-					rawPassword("first-secret"),
-					resource.TestCheckResourceAttr(vmAddr, "spec.guest_password", "first-secret"),
-					resource.TestCheckNoResourceAttr(vmAddr, "spec.ssh_key"),
-				),
-			},
-			{Config: cfg("second-secret"), Check: rawPassword("second-secret")},
-		},
+`, testProject, vmWorkspace),
+			PlanOnly:    true,
+			ExpectError: regexp.MustCompile(`(?s)Unsupported attribute|Invalid Attribute|guest_password`),
+		}},
 	})
 }
 

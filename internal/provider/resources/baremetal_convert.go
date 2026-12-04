@@ -15,7 +15,6 @@ type bareMetalSpecModel struct {
 	Type           types.String `tfsdk:"type"`
 	Image          types.String `tfsdk:"image"`
 	SSHKey         types.String `tfsdk:"ssh_key"`
-	UserPassword   types.String `tfsdk:"user_password"`
 	Datacenter     types.String `tfsdk:"datacenter"`
 	VPC            types.String `tfsdk:"vpc"`
 	Subnet         types.String `tfsdk:"subnet"`
@@ -67,16 +66,6 @@ func bareMetalID(project, workspace, name string) string {
 	return project + "/" + workspace + "/" + name
 }
 
-// passwordChanged reports whether the password must be sent: on create when set, and on update
-// only when it differs from the one the state was applied with. The API never returns it, so it
-// cannot be compared with the server.
-func passwordChanged(plan bareMetalSpecModel, prior *bareMetalSpecModel) bool {
-	if !set(plan.UserPassword) {
-		return false
-	}
-	return prior == nil || prior.UserPassword.ValueString() != plan.UserPassword.ValueString()
-}
-
 // buildBareMetal turns the planned model into the object sent to the API. With current set (an
 // update) the instance read from the API is the starting point, so fields the provider does not
 // manage - the platform's derived fields, anything the SDK does not model - are sent back
@@ -116,9 +105,6 @@ func buildBareMetal(ctx context.Context, plan bareMetalResourceModel, prior *bar
 	spec.SecurityGroup = stringOr(p.SecurityGroup, "")
 	spec.HSSStorage = stringOr(p.HSSStorage, "")
 	spec.ObjectStorage = stringOr(p.ObjectStorage, "")
-	if passwordChanged(p, prior) {
-		spec.UserPassword = p.UserPassword.ValueString()
-	}
 	// The API may hold user data in another encoding than the plain text configured, so an
 	// unchanged value keeps what the platform returned.
 	if prior == nil || current == nil || stringOr(prior.UserData, "") != stringOr(p.UserData, "") {
@@ -191,8 +177,7 @@ func bareMetalModelFromServer(ctx context.Context, base bareMetalResourceModel, 
 	spec.SecurityGroup = keepOrDrift(base.Spec.SecurityGroup, s.SecurityGroup, importing)
 	spec.HSSStorage = keepOrDrift(base.Spec.HSSStorage, s.HSSStorage, importing)
 	spec.ObjectStorage = keepOrDrift(base.Spec.ObjectStorage, s.ObjectStorage, importing)
-	// The password is write-only; user data may come back encoded. Both stay as configured, and
-	// user data is taken from the platform only on import.
+	// User data may come back encoded: it stays as configured and is taken from the platform only on import.
 	if importing {
 		spec.UserData = nullableString(s.UserData)
 	}
@@ -234,9 +219,6 @@ func bareMetalModelFromServer(ctx context.Context, base bareMetalResourceModel, 
 // sameBareMetalRequest reports whether sending want would change nothing the platform holds in
 // current. It keeps client-side changes (timeouts, desired_action) from re-applying an instance.
 func sameBareMetalRequest(want, current *apiv1.BareMetal) bool {
-	if want.Spec.UserPassword != "" {
-		return false
-	}
 	ws, errW := json.Marshal(want.Spec)
 	cs, errC := json.Marshal(current.Spec)
 	if errW != nil || errC != nil || string(ws) != string(cs) {

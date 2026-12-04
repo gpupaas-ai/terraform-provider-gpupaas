@@ -69,9 +69,8 @@ func mksDSGroupAttrs(controlPlane bool) map[string]dsschema.Attribute {
 		attrs["component_overrides"] = dsschema.SingleNestedAttribute{Computed: true, Attributes: map[string]dsschema.Attribute{
 			"kube_apiserver": comp, "kube_controller_manager": comp, "kube_scheduler": comp,
 		}}
-		// One key or password serves every node of the cluster, so only the control plane carries them.
+		// One key serves every node of the cluster, so only the control plane carries it.
 		attrs["ssh_key"] = dsschema.StringAttribute{Computed: true}
-		attrs["user_password"] = dsschema.StringAttribute{Computed: true, Sensitive: true, MarkdownDescription: "Always null: the platform never returns a node password."}
 		attrs["compute_type"] = dsschema.StringAttribute{Computed: true}
 	} else {
 		attrs["min_nodes"] = dsschema.Int64Attribute{Computed: true}
@@ -256,7 +255,7 @@ func (d *mksClusterProfileDataSource) Schema(_ context.Context, _ datasource.Sch
 			"default_pod_subnet":        dsschema.StringAttribute{Computed: true},
 			"default_service_subnet":    dsschema.StringAttribute{Computed: true},
 			"default_ssh_key":           dsschema.StringAttribute{Computed: true},
-			"expose_ssh_key_choice":     dsschema.BoolAttribute{Computed: true, MarkdownDescription: "When true, a new cluster needs a node password or an SSH key on the control plane, unless the SKU has a default."},
+			"expose_ssh_key_choice":     dsschema.BoolAttribute{Computed: true, MarkdownDescription: "True when the SKU lets the user choose how to log in to the nodes. The resource needs `ssh_key` on the control plane either way."},
 			"has_default_user_password": dsschema.BoolAttribute{Computed: true, MarkdownDescription: "True when the SKU holds a default node password (the platform never shows it)."},
 			"contract_terms_months":     dsschema.ListAttribute{Computed: true, ElementType: types.Int64Type, MarkdownDescription: "Billing contract terms in months a cluster may pick."},
 			"version":                   dsschema.StringAttribute{Computed: true},

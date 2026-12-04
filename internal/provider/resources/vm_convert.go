@@ -22,7 +22,6 @@ type vmSpecModel struct {
 	GPUCount       types.String `tfsdk:"gpu_count"`
 	Image          types.String `tfsdk:"image"`
 	SSHKey         types.String `tfsdk:"ssh_key"`
-	GuestPassword  types.String `tfsdk:"guest_password"`
 	Datacenter     types.String `tfsdk:"datacenter"`
 	VPC            types.String `tfsdk:"vpc"`
 	Subnet         types.String `tfsdk:"subnet"`
@@ -74,16 +73,6 @@ func vmID(project, workspace, name string) string {
 		return project + "/" + name
 	}
 	return project + "/" + workspace + "/" + name
-}
-
-// vmPasswordChanged reports whether the password must be sent: on create when set, and on update
-// only when it differs from the one the state was applied with. The API never returns it, so it
-// cannot be compared with the server.
-func vmPasswordChanged(plan vmSpecModel, prior *vmSpecModel) bool {
-	if !set(plan.GuestPassword) {
-		return false
-	}
-	return prior == nil || prior.GuestPassword.ValueString() != plan.GuestPassword.ValueString()
 }
 
 // vmSize is the cpu, memory and gpu count a VM is created with.
@@ -181,9 +170,6 @@ func buildVM(ctx context.Context, plan vmResourceModel, prior *vmSpecModel, curr
 				"Use the gpupaas_virtual_machine_sku data source to list the presets, or set cpu_count and memory.")
 		}
 	}
-	if vmPasswordChanged(p, prior) {
-		spec.GuestPassword = p.GuestPassword.ValueString()
-	}
 	// The API may hold user data in another encoding than the plain text configured, so an unchanged
 	// value keeps what the platform returned.
 	if prior == nil || current == nil || stringOr(prior.UserData, "") != stringOr(p.UserData, "") {
@@ -241,8 +227,7 @@ func vmModelFromServer(ctx context.Context, base vmResourceModel, srv *apiv1.VMI
 	spec.SSHKey = keepOrDrift(base.Spec.SSHKey, s.SSHKey, importing)
 	spec.SecurityGroup = keepOrDrift(base.Spec.SecurityGroup, s.SecurityGroup, importing)
 	spec.SharedStorage = keepOrDrift(base.Spec.SharedStorage, s.SharedStorage, importing)
-	// The password is write-only; user data may come back encoded. Both stay as configured, and user data is
-	// taken from the platform only on import.
+	// User data may come back encoded: it stays as configured and is taken from the platform only on import.
 	if importing {
 		spec.UserData = nullableString(s.UserData)
 	}
@@ -298,9 +283,6 @@ func vmModelFromServer(ctx context.Context, base vmResourceModel, srv *apiv1.VMI
 // sameVMRequest reports whether sending want would change nothing the platform holds in current. It keeps
 // client-side changes (timeouts, desired_action) from re-applying a VM.
 func sameVMRequest(want, current *apiv1.VMInstance) bool {
-	if want.Spec.GuestPassword != "" {
-		return false
-	}
 	ws, errW := json.Marshal(want.Spec)
 	cs, errC := json.Marshal(current.Spec)
 	if errW != nil || errC != nil || string(ws) != string(cs) {

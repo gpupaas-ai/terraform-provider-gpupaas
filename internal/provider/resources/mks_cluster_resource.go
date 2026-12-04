@@ -11,7 +11,6 @@ import (
 	gpupaas "github.com/gpupaas-ai/gpupaas-go"
 	apiv1 "github.com/gpupaas-ai/gpupaas-go/apis/v1alpha1"
 	typed "github.com/gpupaas-ai/gpupaas-go/clientset/typed/v1alpha1"
-	"github.com/hashicorp/terraform-plugin-framework-validators/stringvalidator"
 	"github.com/hashicorp/terraform-plugin-framework/diag"
 	"github.com/hashicorp/terraform-plugin-framework/path"
 	"github.com/hashicorp/terraform-plugin-framework/resource"
@@ -126,20 +125,12 @@ func (r *mksClusterResource) Schema(_ context.Context, _ resource.SchemaRequest,
 					"kube_scheduler":          overrideAttrs("kube-scheduler"),
 				},
 			}
-			// The platform installs one key or password per cluster, for every node, so only the control plane
-			// carries them; a worker pool has neither attribute.
+			// The platform installs one key per cluster, for every node, so only the control plane carries it; a
+			// worker pool has no such attribute. There is no password attribute: an SSH key is the way to log in.
 			attrs["ssh_key"] = schema.StringAttribute{
-				Optional: true,
+				Required: true,
 				MarkdownDescription: "Name of an existing SSH key resource of the workspace to install on every node of the cluster (the control plane and all worker pools); an inline public key is not accepted. " +
-					"Set `ssh_key` or `user_password`.",
-				Validators: []validator.String{stringvalidator.AtLeastOneOf(path.MatchRelative().AtParent().AtName("user_password"))},
-			}
-			attrs["user_password"] = schema.StringAttribute{
-				Optional:  true,
-				Sensitive: true,
-				MarkdownDescription: "Login password of every node of the cluster (alternative to `ssh_key`). The platform never returns it, so Terraform cannot detect a change made elsewhere. " +
-					"After an `import`, a configured password counts as a change and is sent on the next apply, which redeploys the cluster.",
-				Validators: []validator.String{stringvalidator.AtLeastOneOf(path.MatchRelative().AtParent().AtName("ssh_key"))},
+					"This is the way to log in to the nodes: there is no password attribute.",
 			}
 			attrs["node_count"] = schema.Int64Attribute{Required: true, MarkdownDescription: "Number of control-plane nodes: `1`, or `3` for high availability. It cannot change once the cluster exists."}
 			attrs["name"] = schema.StringAttribute{Optional: true, Computed: true, Default: stringdefault.StaticString("control-plane"), MarkdownDescription: "Name of the control-plane group."}
@@ -260,13 +251,6 @@ func (r *mksClusterResource) Schema(_ context.Context, _ resource.SchemaRequest,
 				},
 			},
 			"redeploy_trigger": redeployTriggerAttribute("cluster"),
-			"force_destroy": schema.BoolAttribute{
-				Optional: true,
-				MarkdownDescription: "For partner-level and super administrators only (the `PARTNER_ADMIN` and `SUPER_ADMIN` roles, " +
-					"that is, users with ops-console access). Other users must leave it unset: the platform rejects a forced delete from them. " +
-					"Removes the cluster record even if the platform cannot tear down its infrastructure (`DELETE ...?force=true`). " +
-					"Set it only after checking that no machines are left behind.",
-			},
 			"timeouts": schema.SingleNestedAttribute{
 				Optional:            true,
 				MarkdownDescription: "Time limits as durations such as `45m`. Defaults: create 60m, update 60m, delete 30m.",
@@ -691,7 +675,7 @@ func (r *mksClusterResource) Update(ctx context.Context, req resource.UpdateRequ
 		}
 	}
 	if !redeploy && sameRequest(obj, current) {
-		// Only Terraform-side settings changed (timeouts, force_destroy): nothing to send, and
+		// Only Terraform-side settings changed (timeouts): nothing to send, and
 		// re-applying the cluster would start a redeploy.
 		resp.Diagnostics.Append(resp.State.Set(ctx, mksClusterModelFromServer(plan, current, r.nodesOf(ctx, project, name), true))...)
 		return
@@ -744,20 +728,12 @@ func (r *mksClusterResource) Delete(ctx context.Context, req resource.DeleteRequ
 
 	name := state.Metadata.Name.ValueString()
 	clusters := r.clusters(state.Metadata.Project.ValueString(), state.Metadata.Workspace.ValueString())
-	force := state.ForceDestroy.ValueBool()
-	err := clusters.Delete(ctx, name, gpupaas.DeleteOptions{IgnoreNotFound: true, Force: force})
-	if err != nil && !force && strings.Contains(err.Error(), "force=true") {
-		// The platform refused to start a teardown and offers to remove just the record. That is
-		// safe only for a cluster that failed before provisioning anything.
-		project := state.Metadata.Project.ValueString()
-		cur, gerr := clusters.Get(ctx, name, gpupaas.GetOptions{})
-		nodes := r.nodesOf(ctx, project, name)
-		if gerr == nil && cur.Status.Phase() == apiv1.MKSPhaseError && nodes != nil && len(nodes.Items) == 0 {
-			err = clusters.Delete(ctx, name, gpupaas.DeleteOptions{IgnoreNotFound: true, Force: true})
-		} else {
-			resp.Diagnostics.AddError("Delete mks cluster failed", err.Error()+"\n\nIf no machines are left behind, set force_destroy = true on the resource, apply, and destroy again.")
-			return
-		}
+	// There is no forced delete here, neither an argument nor an automatic retry: the platform allows it for
+	// operations administrators only. A refusal that offers force=true is reported with what the user can do.
+	err := clusters.Delete(ctx, name, gpupaas.DeleteOptions{IgnoreNotFound: true})
+	if err != nil && strings.Contains(err.Error(), "force=true") {
+		resp.Diagnostics.AddError("Delete mks cluster failed", err.Error()+"\n\nIf the cluster is still provisioning, wait until it is running or has failed, then run terraform destroy again. If it failed before anything was created, only a platform administrator can remove it: a forced delete is available to administrators only.")
+		return
 	}
 	if err != nil {
 		handleAPIError(&resp.Diagnostics, err, "Delete mks cluster", nil)

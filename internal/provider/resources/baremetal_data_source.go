@@ -27,8 +27,8 @@ func NewBareMetalDataSource() datasource.DataSource { return &bareMetalDataSourc
 
 type bareMetalDataSource struct{ pd *client.ProviderData }
 
-// bareMetalDataSpecModel leaves out what is not safe or useful to expose: the write-only password
-// and the cloud-init script, which commonly holds secrets.
+// bareMetalDataSpecModel leaves out what is not safe or useful to expose: the
+// cloud-init script, which commonly holds secrets.
 type bareMetalDataSpecModel struct {
 	Type              types.String `tfsdk:"type"`
 	Image             types.String `tfsdk:"image"`
@@ -64,7 +64,7 @@ func (d *bareMetalDataSource) Schema(_ context.Context, _ datasource.SchemaReque
 	str := func() dsschema.Attribute { return dsschema.StringAttribute{Computed: true} }
 	resp.Schema = dsschema.Schema{
 		MarkdownDescription: "Look up a first-class bare-metal machine by name within a project, optionally scoped to a workspace. " +
-			"The password and the cloud-init script are never returned.",
+			"The cloud-init script is never returned.",
 		Attributes: map[string]dsschema.Attribute{
 			"id":        dsschema.StringAttribute{Computed: true},
 			"name":      dsschema.StringAttribute{Required: true},

@@ -186,12 +186,11 @@ Optional:
 - `cpu_count` (String) Number of vCPUs, as the SKU lists it. Together with `memory` (and `gpu_count` for a GPU SKU) it must match one preset row of the SKU. Changing it replaces the VM.
 - `datacenter` (String) Datacenter the VM is placed in, one of the SKU's datacenters. Defaults to the SKU's only datacenter.
 - `gpu_count` (String) Number of GPUs; required for a GPU SKU, where it must match a GPU preset row. Changing it replaces the VM.
-- `guest_password` (String, Sensitive) Password for the VM's user. Write-only: the API never returns it, so Terraform cannot detect a change made elsewhere. It is sent on create and again only when you change it here. It is stored in the Terraform state, so protect the state.
 - `memory` (String) Memory in GiB, as the SKU lists it. Must match the preset row of `cpu_count`. Changing it replaces the VM.
 - `preset` (String) Name of one of the SKU's size presets, such as `Small`. Terraform looks the preset up in the SKU and sets `cpu_count`, `memory` (and `gpu_count`) from it. Set this or `cpu_count` and `memory`, not both.
 - `security_group` (String) Name of an existing security group of the workspace (one). Day-2: change it, or remove the attribute to detach the group, on a running VM (the console's Security Group edit); the VM is updated in place, not replaced.
 - `shared_storage` (String) Name of a shared filesystem storage to mount.
-- `ssh_key` (String) Name of an existing SSH key in the VM's workspace to install. Set this, `guest_password`, or both.
+- `ssh_key` (String) Name of an existing SSH key in the VM's workspace to install: the way to log in to the VM. There is no password attribute.
 - `subnet` (String) Subnet of the VPC. Defaults to the platform's choice.
 - `user_data` (String, Sensitive) Cloud-init script as plain text. Kept as configured: the API's stored form is not compared. Marked sensitive because scripts often carry secrets, so it is hidden in plans and CLI output; it is still stored in the Terraform state, so protect the state.
 - `vpc` (String) VPC to attach the VM to. Defaults to the platform's choice.

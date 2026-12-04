@@ -85,14 +85,12 @@ func (r *bareMetalResource) ModifyPlan(ctx context.Context, req resource.ModifyP
 		}
 		prior = &state.Spec
 	}
-	var sshKey, password types.String
+	var sshKey types.String
 	resp.Diagnostics.Append(req.Plan.GetAttribute(ctx, path.Root("spec").AtName("ssh_key"), &sshKey)...)
-	resp.Diagnostics.Append(req.Plan.GetAttribute(ctx, path.Root("spec").AtName("user_password"), &password)...)
-	if prior == nil && !set(sshKey) && !set(password) && !planCredentialPending(ctx, req.Plan, "ssh_key", "user_password") {
+	if prior == nil && !set(sshKey) && !planCredentialPending(ctx, req.Plan, "ssh_key") {
 		resp.Diagnostics.AddAttributeError(path.Root("spec"), "Missing authentication method",
-			"Neither spec.ssh_key nor spec.user_password is set. A bare-metal instance needs at least one of them to be able to log in, "+
-				"so the platform cannot create it without one. Set spec.ssh_key (the name of an SSH key, for example ssh_key = \"my-key\"), "+
-				"spec.user_password, or both.")
+			"spec.ssh_key is not set. A bare-metal instance needs an SSH key to be able to log in, so the platform cannot create it without one. "+
+				"Set spec.ssh_key to the name of an SSH key of the workspace, for example ssh_key = \"my-key\" (create one with gpupaas_ssh_key).")
 	}
 	if profile := r.readBmProfile(ctx, plan.Metadata.Project.ValueString(), plan.Spec.Type.ValueString()); profile != nil {
 		validateBareMetalAgainstProfile(plan.Spec, prior, profile, &resp.Diagnostics)

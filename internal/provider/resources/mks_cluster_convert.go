@@ -52,7 +52,6 @@ type mksControlPlaneModel struct {
 	Network        *mksPoolNetworkModel `tfsdk:"network"`
 	BootDiskSizeGB types.Int64          `tfsdk:"boot_disk_size_gb"`
 	AssignPublicIP types.Bool           `tfsdk:"assign_public_ip"`
-	UserPassword   types.String         `tfsdk:"user_password"`
 	Dedicated      types.Bool           `tfsdk:"dedicated"`
 	Labels         types.Map            `tfsdk:"labels"`
 	Annotations    types.Map            `tfsdk:"annotations"`
@@ -143,14 +142,12 @@ type mksTimeoutsModel struct {
 }
 
 type mksResourceModel struct {
-	ID       types.String      `tfsdk:"id"`
-	Metadata MetadataModel     `tfsdk:"metadata"`
-	Spec     mksSpecModel      `tfsdk:"spec"`
-	Timeouts *mksTimeoutsModel `tfsdk:"timeouts"`
-	// ForceDestroy removes the cluster record even if its infrastructure cannot be torn down.
-	ForceDestroy    types.Bool     `tfsdk:"force_destroy"`
-	RedeployTrigger types.String   `tfsdk:"redeploy_trigger"`
-	Status          mksStatusModel `tfsdk:"status"`
+	ID              types.String      `tfsdk:"id"`
+	Metadata        MetadataModel     `tfsdk:"metadata"`
+	Spec            mksSpecModel      `tfsdk:"spec"`
+	Timeouts        *mksTimeoutsModel `tfsdk:"timeouts"`
+	RedeployTrigger types.String      `tfsdk:"redeploy_trigger"`
+	Status          mksStatusModel    `tfsdk:"status"`
 }
 
 func mksClusterID(project, workspace, name string) string {
@@ -180,8 +177,7 @@ func buildMKSCluster(plan mksResourceModel, current *apiv1.MKSCluster) *apiv1.MK
 }
 
 // buildMKSClusterFrom is buildMKSCluster with the prior state of an update: it tells which node
-// passwords, labels and taints the user already had, so a password the user did not change is not sent
-// again (a read returns it masked) and a label or taint that was removed from the configuration is cleared.
+// labels and taints the user already had, so a label or taint that was removed from the configuration is cleared.
 func buildMKSClusterFrom(plan mksResourceModel, current *apiv1.MKSCluster, prior *mksSpecModel) *apiv1.MKSCluster {
 	var state *mksResourceModel
 	if prior != nil {
@@ -384,7 +380,7 @@ func keepIfServerEmpty(configured types.String, server string) types.String {
 
 // mksGroupInput is what the user configured for a control plane or a worker pool, in one shape for both.
 type mksGroupInput struct {
-	Name, Datacenter, OSImage, SKUName, SKUType, SSHKey, ScalingMode, UserPassword types.String
+	Name, Datacenter, OSImage, SKUName, SKUType, SSHKey, ScalingMode types.String
 	// KubernetesVersion is set for a worker pool only (the control plane's version is the cluster's).
 	KubernetesVersion                             types.String
 	NodeCount, MinNodes, MaxNodes, BootDiskSizeGB types.Int64
@@ -400,19 +396,18 @@ type mksGroupInput struct {
 func (m mksControlPlaneModel) input() mksGroupInput {
 	return mksGroupInput{
 		Name: m.Name, Datacenter: m.Datacenter, OSImage: m.OSImage, SKUName: m.SKUName, SKUType: m.SKUType, SSHKey: m.SSHKey,
-		ScalingMode: m.ScalingMode, UserPassword: m.UserPassword, NodeCount: m.NodeCount, BootDiskSizeGB: m.BootDiskSizeGB,
+		ScalingMode: m.ScalingMode, NodeCount: m.NodeCount, BootDiskSizeGB: m.BootDiskSizeGB,
 		AssignPublicIP: m.AssignPublicIP, Network: m.Network, Labels: m.Labels, Annotations: m.Annotations, Taints: m.Taints,
 		MinNodes: types.Int64Null(), MaxNodes: types.Int64Null(),
 		Dedicated: m.Dedicated, ComponentOverrides: m.ComponentOverrides,
 	}
 }
 
-// withClusterCredentials gives a worker pool's input the cluster's login: the platform installs one ssh key or
-// password for every node, and the create payload carries it on each group (the console enters it once and
-// applies it to every pool). The schema has it on the control plane only, so the request copies it to the pools.
+// withClusterCredentials gives a worker pool's input the cluster's SSH key: the platform installs one key for every
+// node, and the create payload carries it on each group (the console enters it once and applies it to every pool).
+// The schema has it on the control plane only, so the request copies it to the pools.
 func withClusterCredentials(in mksGroupInput, cp *mksControlPlaneModel) mksGroupInput {
 	in.SSHKey = cp.SSHKey
-	in.UserPassword = cp.UserPassword
 	return in
 }
 
@@ -520,10 +515,6 @@ func overlayNodeGroup(base apiv1.MKSNodeGroup, in mksGroupInput, before *mksGrou
 	if !in.AssignPublicIP.IsNull() && !in.AssignPublicIP.IsUnknown() {
 		v := in.AssignPublicIP.ValueBool()
 		g.AssignPublicIP = &v
-	}
-	// A read returns the password masked: send the configured one only when it is new or changed.
-	if set(in.UserPassword) && (before == nil || !before.UserPassword.Equal(in.UserPassword)) {
-		g.UserPassword = in.UserPassword.ValueString()
 	}
 	// The platform may add labels and taints of its own. What the user managed before is replaced by what
 	// is configured now; whatever else the pool holds is sent back unchanged.
@@ -902,15 +893,6 @@ func scalingCount(g *apiv1.MKSNodeGroup) int64 {
 	return int64(g.Scaling.Count)
 }
 
-// keptPassword returns the node password to store. The API never reports it (a read gives "******"),
-// so the state keeps what the user configured, and nothing after an import.
-func keptPassword(prior types.String, importing bool) types.String {
-	if importing || prior.IsNull() || prior.IsUnknown() {
-		return types.StringNull()
-	}
-	return prior
-}
-
 // keepOrDriftInt is keepOrDrift for an Optional integer the API may default (0 means unset).
 func keepOrDriftInt(prior types.Int64, server int64, importing bool) types.Int64 {
 	if importing {
@@ -1112,7 +1094,6 @@ func mksClusterModelFromServer(base mksResourceModel, srv *apiv1.MKSCluster, nod
 			Network:            keepOrDriftNetwork(prior.Network, cp.Network, importing),
 			BootDiskSizeGB:     keepOrDriftInt(prior.BootDiskSizeGB, int64(cp.BootDiskSizeGb), importing),
 			AssignPublicIP:     keepOrDriftBool(prior.AssignPublicIP, cp.AssignPublicIP, importing),
-			UserPassword:       keptPassword(prior.UserPassword, importing),
 			Dedicated:          keepOrDriftBool(prior.Dedicated, cp.Dedicated, importing),
 			Labels:             keepOrDriftLabels(prior.Labels, cp.Labels, importing),
 			Annotations:        keepOrDriftLabels(prior.Annotations, cp.Annotations, importing),
@@ -1349,7 +1330,7 @@ func versionFor(ps apiv1.MKSClusterProfileSpec, name, fallback string) string {
 }
 
 // sameRequest reports whether sending want would change nothing the platform holds in current. It
-// keeps client-side changes (timeouts, force_destroy) from re-applying a cluster, which would
+// keeps client-side changes (timeouts) from re-applying a cluster, which would
 // start a redeploy for no reason.
 func sameRequest(want, current *apiv1.MKSCluster) bool {
 	ws, errW := json.Marshal(withoutServerOnly(want.Spec))

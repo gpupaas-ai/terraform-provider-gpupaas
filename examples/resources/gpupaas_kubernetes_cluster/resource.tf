@@ -7,7 +7,7 @@ data "gpupaas_kubernetes_sku" "k8s" {
 # The workspace (team-a) and the SSH key (cluster-key) must exist: create them with the gpupaas_workspace and
 # gpupaas_ssh_key resources, or in the console.
 
-# A one-node cluster. The datacenter (location), SKU, image, network and a key or password are required;
+# A one-node cluster. The datacenter (location), SKU, image, network and an SSH key are required;
 # the CNI, blueprint and pod/service ranges come from the profile and show as computed attributes.
 resource "gpupaas_kubernetes_cluster" "demo" {
   metadata = {
@@ -26,7 +26,6 @@ resource "gpupaas_kubernetes_cluster" "demo" {
       sku_name   = "bmaas-test-1" # one of the profile's SKUs
       os_image   = "ubuntu-26"    # one of the profile's images
       ssh_key    = "cluster-key"  # the name of an SSH key resource; installed on every node of the cluster
-      # user_password = var.node_password # the alternative to ssh_key; the platform never returns it
 
       # The network is fixed once the group exists. security_group is optional.
       network = { vpc = "vpc-a", subnet = "subnet-control", security_group = "control" }

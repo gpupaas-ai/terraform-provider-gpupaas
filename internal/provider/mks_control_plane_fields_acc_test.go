@@ -122,3 +122,18 @@ func TestAccMKSCluster_dedicatedNeedsAWorkerPool(t *testing.T) {
 		},
 	})
 }
+
+// There is no forced delete for users: the platform allows it for operations administrators only, so force_destroy is gone.
+func TestAccMKSCluster_forceDestroyIsNotAnArgument(t *testing.T) {
+	srv := newPoolsMock(t, clusterapi.Options{})
+	resource.Test(t, resource.TestCase{
+		ProtoV6ProviderFactories: protoFactories(),
+		Steps: []resource.TestStep{
+			{
+				Config:      poolsConfigWith(srv.URL, "1.35", cpNetwork, "", "", "  force_destroy = true"),
+				PlanOnly:    true,
+				ExpectError: regexp.MustCompile(`(?s)Unsupported argument.*force_destroy`),
+			},
+		},
+	})
+}

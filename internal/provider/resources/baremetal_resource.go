@@ -108,13 +108,7 @@ func (r *bareMetalResource) Schema(_ context.Context, _ resource.SchemaRequest, 
 					},
 					"ssh_key": schema.StringAttribute{
 						Optional:            true,
-						MarkdownDescription: "Name of an existing SSH key in the instance's workspace to install. Set this, `user_password`, or both.",
-					},
-					"user_password": schema.StringAttribute{
-						Optional:  true,
-						Sensitive: true,
-						MarkdownDescription: "Password for the machine's user. Write-only: the API never returns it, so Terraform cannot detect a change made elsewhere. " +
-							"It is sent on create and again only when you change it here. It is stored in the Terraform state, so protect the state.",
+						MarkdownDescription: "Name of an existing SSH key in the instance's workspace to install: the way to log in to the machine. There is no password attribute.",
 					},
 					"datacenter": schema.StringAttribute{
 						Optional:            true,

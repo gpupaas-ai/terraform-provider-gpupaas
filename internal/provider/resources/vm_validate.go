@@ -88,14 +88,12 @@ func (r *vmResource) ModifyPlan(ctx context.Context, req resource.ModifyPlanRequ
 		prior = &state.Spec
 	}
 	root := path.Root("spec")
-	var sshKey, password types.String
+	var sshKey types.String
 	resp.Diagnostics.Append(req.Plan.GetAttribute(ctx, root.AtName("ssh_key"), &sshKey)...)
-	resp.Diagnostics.Append(req.Plan.GetAttribute(ctx, root.AtName("guest_password"), &password)...)
-	if prior == nil && !set(sshKey) && !set(password) && !planCredentialPending(ctx, req.Plan, "ssh_key", "guest_password") {
+	if prior == nil && !set(sshKey) && !planCredentialPending(ctx, req.Plan, "ssh_key") {
 		resp.Diagnostics.AddAttributeError(root, "Missing authentication method",
-			"Neither spec.ssh_key nor spec.guest_password is set. A virtual machine needs at least one of them to be able to log in, "+
-				"so the platform cannot create it without one. Set spec.ssh_key (the name of an SSH key, for example ssh_key = \"my-key\"), "+
-				"spec.guest_password, or both.")
+			"spec.ssh_key is not set. A virtual machine needs an SSH key to be able to log in, so the platform cannot create it without one. "+
+				"Set spec.ssh_key to the name of an SSH key of the workspace, for example ssh_key = \"my-key\" (create one with gpupaas_ssh_key).")
 	}
 	if set(cfg.Spec.Preset) && (set(cfg.Spec.CPUCount) || set(cfg.Spec.Memory) || set(cfg.Spec.GPUCount)) {
 		resp.Diagnostics.AddAttributeError(root.AtName("preset"), "Preset and size both set",

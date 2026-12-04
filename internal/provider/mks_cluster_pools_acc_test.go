@@ -11,7 +11,7 @@ import (
 	"github.com/hashicorp/terraform-plugin-testing/terraform"
 )
 
-// Per-pool settings of the v3.1.41 API reference (network, boot disk, public IP, password, labels, taints,
+// Per-pool settings of the v3.1.41 API reference (network, boot disk, public IP, labels, taints,
 // automatic scaling), against a mock that enforces that release's rules (PerPoolNetwork).
 
 // poolsProfile allows both virtual-machine and bare-metal pools.
@@ -138,7 +138,7 @@ func TestAccMKSCluster_perPoolSettings(t *testing.T) {
 			},
 			{
 				// A change that is only Terraform's (a timeout) runs Update, which must not send the cluster
-				// again although the platform shows the password masked and holds labels and taints of its own.
+				// again although the platform holds labels and taints of its own.
 				Config: poolsConfigWith(srv.URL, "1.35", cpNetwork, gpuPool(gpuPoolSettings), "", `  timeouts = { update = "30m" }`),
 				Check: resource.ComposeAggregateTestCheckFunc(
 					same,
@@ -186,7 +186,7 @@ func TestAccMKSCluster_perPoolSettings(t *testing.T) {
 				ExpectError: errRe("boot disk size of worker pool"),
 			},
 			{
-				// An import takes the pool settings from the platform; it never knows the password.
+				// An import takes the pool settings from the platform; it reads them as the platform reports them.
 				ResourceName:      mksAddr,
 				ImportState:       true,
 				ImportStateId:     "system-catalog/ws/c1",

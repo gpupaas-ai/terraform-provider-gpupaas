@@ -14,34 +14,6 @@ import (
 
 // Regression tests for bugs found in review. Run them with TF_ACC=1.
 
-// A bare-metal machine whose only credential comes from another resource has an unknown password at plan time.
-// The "Missing authentication method" check must not read that as missing.
-func TestAccBareMetal_aPasswordKnownOnlyAfterApplyIsAccepted(t *testing.T) {
-	srv, _ := newBMMock(t, bmapi.Options{})
-	cfg := providerBlock(srv.URL) + fmt.Sprintf(`
-resource "terraform_data" "pw" {
-  input = "from-another-resource"
-}
-
-resource "gpupaas_bare_metal_instance" "b" {
-  metadata = { name = "b1", project = %q, workspace = %q }
-  spec = {
-    type          = "bm-l40s"
-    image         = "ubuntu-22"
-    user_password = terraform_data.pw.output
-  }
-}
-`, testProject, bmWorkspace)
-	resource.Test(t, resource.TestCase{
-		ProtoV6ProviderFactories: protoFactories(),
-		CheckDestroy:             checkBMGone(srv),
-		Steps: []resource.TestStep{
-			{Config: cfg},
-			{Config: cfg, PlanOnly: true},
-		},
-	})
-}
-
 // A module may pass `timeouts = {}`. The state must keep the empty block, or Terraform reports an inconsistent
 // result after apply.
 func TestAccVM_anExplicitEmptyTimeoutsBlockIsKept(t *testing.T) {
@@ -144,7 +116,7 @@ func TestAccBareMetal_aWholeSpecKnownOnlyAfterApplyIsAccepted(t *testing.T) {
 	srv, _ := newBMMock(t, bmapi.Options{})
 	cfg := providerBlock(srv.URL) + fmt.Sprintf(`
 resource "terraform_data" "s" {
-  input = { type = "bm-l40s", image = "ubuntu-22", user_password = "from-another-resource" }
+  input = { type = "bm-l40s", image = "ubuntu-22", ssh_key = "mine" }
 }
 
 resource "gpupaas_bare_metal_instance" "b" {
@@ -161,8 +133,7 @@ resource "gpupaas_bare_metal_instance" "b" {
 
 func TestAccVM_aCredentialKnownOnlyAfterApplyIsAccepted(t *testing.T) {
 	for name, repl := range map[string][2]string{
-		"ssh key":  {`ssh_key = "mine"`, `ssh_key = terraform_data.c.output`},
-		"password": {`ssh_key = "mine"`, `guest_password = terraform_data.c.output`},
+		"ssh key": {`ssh_key = "mine"`, `ssh_key = terraform_data.c.output`},
 	} {
 		t.Run(name, func(t *testing.T) {
 			srv, _ := newVMMock(t, vmapi.Options{})

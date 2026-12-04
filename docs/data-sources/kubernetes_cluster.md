@@ -173,7 +173,6 @@ Read-Only:
 - `sku_type` (String)
 - `ssh_key` (String)
 - `taints` (Attributes List) (see [below for nested schema](#nestedatt--spec--control_plane--taints))
-- `user_password` (String, Sensitive) Always null: the platform never returns a node password.
 
 <a id="nestedatt--spec--control_plane--component_overrides"></a>
 ### Nested Schema for `spec.control_plane.component_overrides`

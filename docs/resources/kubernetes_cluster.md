@@ -22,7 +22,7 @@ data "gpupaas_kubernetes_sku" "k8s" {
 # The workspace (team-a) and the SSH key (cluster-key) must exist: create them with the gpupaas_workspace and
 # gpupaas_ssh_key resources, or in the console.
 
-# A one-node cluster. The datacenter (location), SKU, image, network and a key or password are required;
+# A one-node cluster. The datacenter (location), SKU, image, network and an SSH key are required;
 # the CNI, blueprint and pod/service ranges come from the profile and show as computed attributes.
 resource "gpupaas_kubernetes_cluster" "demo" {
   metadata = {
@@ -41,7 +41,6 @@ resource "gpupaas_kubernetes_cluster" "demo" {
       sku_name   = "bmaas-test-1" # one of the profile's SKUs
       os_image   = "ubuntu-26"    # one of the profile's images
       ssh_key    = "cluster-key"  # the name of an SSH key resource; installed on every node of the cluster
-      # user_password = var.node_password # the alternative to ssh_key; the platform never returns it
 
       # The network is fixed once the group exists. security_group is optional.
       network = { vpc = "vpc-a", subnet = "subnet-control", security_group = "control" }
@@ -158,7 +157,6 @@ output "node_addresses" {
 
 ### Optional
 
-- `force_destroy` (Boolean) For partner-level and super administrators only (the `PARTNER_ADMIN` and `SUPER_ADMIN` roles, that is, users with ops-console access). Other users must leave it unset: the platform rejects a forced delete from them. Removes the cluster record even if the platform cannot tear down its infrastructure (`DELETE ...?force=true`). Set it only after checking that no machines are left behind.
 - `redeploy_trigger` (String) Forces the cluster to be redeployed with the configuration as it is now. Set it, or change it, to any string (a timestamp such as `2026-12-02T15:04:05Z` is the usual choice): the next apply sends the full configuration to the platform again and waits for the run, even when nothing else changed. Use it after a failed day-2 operation: the platform keeps the requested configuration, so the plan shows no changes although the cluster is not what you asked for. Changing the value again does it again; the same value does nothing. Removing the attribute does not redeploy. Do not set it to a value that changes on every plan (such as `timestamp()`), which would redeploy on every apply, and do not use it while an operation is still running. It has no effect on a create.
 - `timeouts` (Attributes) Time limits as durations such as `45m`. Defaults: create 60m, update 60m, delete 30m. (see [below for nested schema](#nestedatt--timeouts))
 
@@ -276,6 +274,7 @@ Required:
 - `node_count` (Number) Number of control-plane nodes: `1`, or `3` for high availability. It cannot change once the cluster exists.
 - `os_image` (String) Operating system image, one of the profile's images. Changing it on an existing pool re-images the pool's nodes (a rolling replacement).
 - `sku_name` (String) Compute SKU for the nodes (a bare-metal or VM profile name), one of the profile's SKUs. The GPU model and the GPU count per node come from the SKU (for a VM SKU from the preset whose name is the `sku_name`); a pool cannot choose them.
+- `ssh_key` (String) Name of an existing SSH key resource of the workspace to install on every node of the cluster (the control plane and all worker pools); an inline public key is not accepted. This is the way to log in to the nodes: there is no password attribute.
 
 Optional:
 
@@ -289,9 +288,7 @@ Optional:
 - `name` (String) Name of the control-plane group.
 - `scaling_mode` (String) Scaling mode; the control plane is always `manual`.
 - `sku_type` (String) `BMAAS` (bare metal) or `VMAAS` (virtual machines). The platform stamps it from the SKU.
-- `ssh_key` (String) Name of an existing SSH key resource of the workspace to install on every node of the cluster (the control plane and all worker pools); an inline public key is not accepted. Set `ssh_key` or `user_password`.
 - `taints` (Attributes List) Kubernetes taints of the group's nodes. The list replaces the group's taints. (see [below for nested schema](#nestedatt--spec--control_plane--taints))
-- `user_password` (String, Sensitive) Login password of every node of the cluster (alternative to `ssh_key`). The platform never returns it, so Terraform cannot detect a change made elsewhere. After an `import`, a configured password counts as a change and is sent on the next apply, which redeploys the cluster.
 
 Read-Only:
 

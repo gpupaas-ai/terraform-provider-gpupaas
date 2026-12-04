@@ -92,9 +92,8 @@ func TestSameRequestIgnoresClientSideChanges(t *testing.T) {
 	if !sameRequest(buildMKSCluster(same(), cur), cur) {
 		t.Fatal("an unchanged plan must not be sent")
 	}
-	// Only force_destroy and timeouts differ: still nothing to send.
+	// Only the timeouts differ: still nothing to send.
 	plan := same()
-	plan.ForceDestroy = types.BoolValue(true)
 	plan.Timeouts = &mksTimeoutsModel{Create: str("1h"), Update: types.StringNull(), Delete: types.StringNull()}
 	if !sameRequest(buildMKSCluster(plan, cur), cur) {
 		t.Fatal("client-side settings must not cause a request")

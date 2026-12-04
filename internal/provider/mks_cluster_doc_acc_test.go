@@ -64,12 +64,12 @@ func TestAccMKSCluster_sshKeyIsTheNameOfAKey(t *testing.T) {
 	}
 }
 
-// A worker pool has no ssh_key or user_password: the platform installs one key or password per cluster, taken from
-// the control plane. An object attribute drops names it does not know, so a pool that still names one plans as if
-// it did not, and nothing reaches the platform for it.
-func TestAccMKSCluster_aWorkerPoolHasNoSSHKeyOrPassword(t *testing.T) {
+// A worker pool has no ssh_key: the platform installs one key per cluster, taken from the control plane. An object
+// attribute drops names it does not know, so a pool that still names one plans as if it did not, and nothing reaches
+// the platform for it.
+func TestAccMKSCluster_aWorkerPoolHasNoSSHKey(t *testing.T) {
 	srv := newPoolsMock(t, clusterapi.Options{})
-	for _, extra := range []string{`      ssh_key = "mine"`, `      user_password = "pw"`} {
+	for _, extra := range []string{`      ssh_key = "mine"`} {
 		resource.Test(t, resource.TestCase{
 			ProtoV6ProviderFactories: protoFactories(),
 			CheckDestroy:             checkMKSGone(srv),
@@ -77,39 +77,10 @@ func TestAccMKSCluster_aWorkerPoolHasNoSSHKeyOrPassword(t *testing.T) {
 				Config: poolsConfig(srv.URL, "1.35", cpNetwork, gpuPool(extra)),
 				Check: resource.ComposeAggregateTestCheckFunc(
 					resource.TestCheckNoResourceAttr(mksAddr, "spec.worker_pools.0.ssh_key"),
-					resource.TestCheckNoResourceAttr(mksAddr, "spec.worker_pools.0.user_password"),
 				),
 			}},
 		})
 	}
-}
-
-// A profile that asks the user to choose how to log in, and has no default, makes a new cluster name a key or a
-// password. The platform installs one per cluster, so only the control plane carries one.
-const cpPassword = "\n      user_password = \"pw-0\""
-
-func TestAccMKSCluster_aNewClusterNeedsNodeAccessWhenTheProfileAsksForIt(t *testing.T) {
-	p := poolsProfile()
-	p.Spec.ExposeSSHKeyChoice, p.Spec.DefaultSSHKey = true, ""
-	srv, _ := newMKSMock(t, clusterapi.Options{PerPoolNetwork: true, Profiles: []apiv1.MKSClusterProfile{p}})
-	noKey := func(cfg string) string { return strings.Replace(cfg, "      ssh_key    = \"mine\"\n", "", 1) }
-	resource.Test(t, resource.TestCase{
-		ProtoV6ProviderFactories: protoFactories(),
-		CheckDestroy:             checkMKSGone(srv),
-		Steps: []resource.TestStep{
-			{Config: noKey(poolsConfig(srv.URL, "1.35", cpNetwork, gpuPool(""))), PlanOnly: true, ExpectError: errRe("At least one attribute out of")},
-			{
-				// A password on the control plane is enough: one key serves the cluster.
-				Config: noKey(poolsConfig(srv.URL, "1.35", cpNetwork+cpPassword, gpuPool(""))),
-				Check:  resource.TestCheckResourceAttr(mksAddr, "spec.worker_pools.0.name", "gpu"),
-			},
-			{
-				// A pool added later needs nothing: the platform never returns a password.
-				Config: noKey(poolsConfig(srv.URL, "1.35", cpNetwork+cpPassword, gpuPool("")+", "+strings.Replace(gpuPool(""), `name     = "gpu"`, `name     = "more"`, 1))),
-				Check:  resource.TestCheckResourceAttr(mksAddr, "spec.worker_pools.1.name", "more"),
-			},
-		},
-	})
 }
 
 // A boot disk is checked at plan time against the range and the step of the pool's VM SKU.
@@ -659,7 +630,7 @@ data "gpupaas_kubernetes_sku_create_options" "o" {
 	})
 }
 
-// A cluster must name its datacenter, SKU, image and network, and the control plane needs a key or a password.
+// A cluster must name its datacenter, SKU, image and network, and the control plane needs an SSH key.
 func TestAccMKSCluster_requiredPlacementAndAccessFields(t *testing.T) {
 	srv := newPoolsMock(t, clusterapi.Options{})
 	base := poolsConfig(srv.URL, "1.35", cpNetwork, "")
@@ -668,7 +639,7 @@ func TestAccMKSCluster_requiredPlacementAndAccessFields(t *testing.T) {
 		{"sku_name", "      sku_name   = \"bmaas-test-1\"\n", "", `attribute "sku_name" is required`},
 		{"os_image", "      os_image   = \"ubuntu-26\"\n", "", `attribute "os_image" is required`},
 		{"network", "      network    = { vpc = \"vpc-a\", subnet = \"sub-0\" }\n", "", `attribute "network" is required`},
-		{"ssh_key or user_password", "      ssh_key    = \"mine\"\n", "", "At least one attribute out of"},
+		{"ssh_key", "      ssh_key    = \"mine\"\n", "", `attribute "ssh_key" is required`},
 	}
 	var steps []resource.TestStep
 	for _, c := range cases {
