@@ -562,6 +562,31 @@ func (r *mksClusterResource) Update(ctx context.Context, req resource.UpdateRequ
 	// A pool added in this update needs the same defaults a new cluster gets; groups the cluster
 	// already has keep what it holds.
 	fillProfileDefaults(&obj.Spec, r.readClusterProfile(ctx, project, plan.Spec.ProfileName.ValueString()), r.sshKeyExists(ctx, project, workspace), &current.Spec)
+	// A blueprint change has an API of its own, the one the console uses (POST .../upgrade): sent through the apply it
+	// is not an upgrade. It runs first and alone; whatever else changed in this update is sent after it, against the
+	// cluster as the upgrade left it.
+	if up, ok := blueprintUpgrade(obj.Spec.Blueprint, current.Spec.Blueprint); ok {
+		if _, uerr := clusters.Upgrade(ctx, name, up); uerr != nil {
+			handleAPIError(&resp.Diagnostics, uerr, "Upgrade mks cluster blueprint", nil)
+			return
+		}
+		done, werr := typed.WaitForMKSCluster(ctx, clusters, name, typed.MKSWaitOptions{Interval: pollInterval, Done: blueprintUpgradeDone(*obj.Spec.Blueprint), Stable: mksStableRunning})
+		if werr != nil {
+			if done != nil {
+				resp.Diagnostics.Append(resp.State.Set(ctx, mksClusterModelFromServer(state, done, nil, false))...)
+			}
+			r.addMKSFailure(ctx, &resp.Diagnostics, "Cluster blueprint upgrade failed", project, workspace, name, werr)
+			return
+		}
+		fresh, gerr := clusters.Get(ctx, name, gpupaas.GetOptions{})
+		if gerr != nil {
+			handleAPIError(&resp.Diagnostics, gerr, "Read mks cluster", nil)
+			return
+		}
+		current = fresh
+		obj = buildMKSClusterAfter(plan, current, &state)
+		fillProfileDefaults(&obj.Spec, r.readClusterProfile(ctx, project, plan.Spec.ProfileName.ValueString()), r.sshKeyExists(ctx, project, workspace), &current.Spec)
+	}
 	// Tags have a route of their own that edits them in place, without a redeploy. A controller without it
 	// (404, 405, 501) gets the full update below.
 	// A redeploy asked for with redeploy_trigger sends the full spec even when only tags changed or nothing did; the
@@ -762,4 +787,28 @@ func metadataRouteMissing(err error) bool {
 		return true
 	}
 	return false
+}
+
+// blueprintUpgrade returns the upgrade request for a blueprint that differs from the cluster's. A blueprint the
+// plan leaves unresolved (no name) or a cluster without one asks for nothing.
+func blueprintUpgrade(want, have *apiv1.MKSBlueprint) (apiv1.MKSUpgradeRequest, bool) {
+	if want == nil || have == nil || want.Name == "" || (want.Name == have.Name && (want.Version == "" || want.Version == have.Version)) {
+		return apiv1.MKSUpgradeRequest{}, false
+	}
+	return apiv1.MKSUpgradeRequest{Blueprint: want.Name, BlueprintVersion: want.Version}, true
+}
+
+// blueprintUpgradeDone is satisfied when the cluster runs again with the wanted blueprint. A version of "latest" is
+// resolved by the platform, so it is matched by name only.
+func blueprintUpgradeDone(want apiv1.MKSBlueprint) func(*apiv1.MKSCluster) (bool, error) {
+	return func(obj *apiv1.MKSCluster) (bool, error) {
+		if obj.Status.Failed() {
+			return typed.MKSClusterRunning(obj)
+		}
+		bp := obj.Spec.Blueprint
+		if bp == nil || bp.Name != want.Name || (want.Version != "" && want.Version != "latest" && bp.Version != want.Version) {
+			return false, nil
+		}
+		return typed.MKSClusterRunning(obj)
+	}
 }
