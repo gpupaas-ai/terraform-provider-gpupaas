@@ -41,13 +41,15 @@ func (d *mksClusterDataSource) Metadata(_ context.Context, req datasource.Metada
 }
 
 func mksDSGroupAttrs(controlPlane bool) map[string]dsschema.Attribute {
+	comp := dsschema.SingleNestedAttribute{Computed: true, Attributes: map[string]dsschema.Attribute{
+		"extra_args": dsschema.MapAttribute{Computed: true, ElementType: types.StringType}, "extra_volumes": dsschema.StringAttribute{Computed: true}, "extra_volume_mounts": dsschema.StringAttribute{Computed: true},
+	}}
 	attrs := map[string]dsschema.Attribute{
 		"name":         dsschema.StringAttribute{Computed: true},
 		"datacenter":   dsschema.StringAttribute{Computed: true},
 		"os_image":     dsschema.StringAttribute{Computed: true},
 		"sku_name":     dsschema.StringAttribute{Computed: true},
 		"sku_type":     dsschema.StringAttribute{Computed: true},
-		"ssh_key":      dsschema.StringAttribute{Computed: true},
 		"node_count":   dsschema.Int64Attribute{Computed: true},
 		"scaling_mode": dsschema.StringAttribute{Computed: true},
 	}
@@ -56,17 +58,24 @@ func mksDSGroupAttrs(controlPlane bool) map[string]dsschema.Attribute {
 	}}
 	attrs["boot_disk_size_gb"] = dsschema.Int64Attribute{Computed: true}
 	attrs["assign_public_ip"] = dsschema.BoolAttribute{Computed: true}
-	attrs["user_password"] = dsschema.StringAttribute{Computed: true, Sensitive: true, MarkdownDescription: "Always null: the platform never returns a node password."}
+	attrs["labels"] = dsschema.MapAttribute{Computed: true, ElementType: types.StringType}
+	attrs["annotations"] = dsschema.MapAttribute{Computed: true, ElementType: types.StringType}
+	attrs["taints"] = dsschema.ListNestedAttribute{Computed: true, NestedObject: dsschema.NestedAttributeObject{Attributes: map[string]dsschema.Attribute{
+		"key": dsschema.StringAttribute{Computed: true}, "value": dsschema.StringAttribute{Computed: true}, "effect": dsschema.StringAttribute{Computed: true},
+	}}}
+
 	if controlPlane {
+		attrs["dedicated"] = dsschema.BoolAttribute{Computed: true}
+		attrs["component_overrides"] = dsschema.SingleNestedAttribute{Computed: true, Attributes: map[string]dsschema.Attribute{
+			"kube_apiserver": comp, "kube_controller_manager": comp, "kube_scheduler": comp,
+		}}
+		// One key serves every node of the cluster, so only the control plane carries it.
+		attrs["ssh_key"] = dsschema.StringAttribute{Computed: true}
 		attrs["compute_type"] = dsschema.StringAttribute{Computed: true}
 	} else {
 		attrs["min_nodes"] = dsschema.Int64Attribute{Computed: true}
 		attrs["max_nodes"] = dsschema.Int64Attribute{Computed: true}
-		attrs["labels"] = dsschema.MapAttribute{Computed: true, ElementType: types.StringType}
-		attrs["annotations"] = dsschema.MapAttribute{Computed: true, ElementType: types.StringType}
-		attrs["taints"] = dsschema.ListNestedAttribute{Computed: true, NestedObject: dsschema.NestedAttributeObject{Attributes: map[string]dsschema.Attribute{
-			"key": dsschema.StringAttribute{Computed: true}, "value": dsschema.StringAttribute{Computed: true}, "effect": dsschema.StringAttribute{Computed: true},
-		}}}
+		attrs["kubernetes_version"] = dsschema.StringAttribute{Computed: true, MarkdownDescription: "Kubernetes version of the pool's nodes. Null on a controller that keeps one version per cluster."}
 	}
 	return attrs
 }
@@ -94,9 +103,13 @@ func (d *mksClusterDataSource) Schema(_ context.Context, _ datasource.SchemaRequ
 						"pod_subnet": dsschema.StringAttribute{Computed: true}, "service_subnet": dsschema.StringAttribute{Computed: true},
 						"cni_name": dsschema.StringAttribute{Computed: true}, "cni_version": dsschema.StringAttribute{Computed: true},
 					}},
-					"control_plane": dsschema.SingleNestedAttribute{Computed: true, Attributes: mksDSGroupAttrs(true)},
-					"worker_pools":  dsschema.ListNestedAttribute{Computed: true, NestedObject: dsschema.NestedAttributeObject{Attributes: mksDSGroupAttrs(false)}},
-					"tags":          dsschema.MapAttribute{Computed: true, ElementType: types.StringType},
+					"control_plane":    dsschema.SingleNestedAttribute{Computed: true, Attributes: mksDSGroupAttrs(true)},
+					"worker_pools":     dsschema.ListNestedAttribute{Computed: true, NestedObject: dsschema.NestedAttributeObject{Attributes: mksDSGroupAttrs(false)}},
+					"tags":             dsschema.MapAttribute{Computed: true, ElementType: types.StringType},
+					"extra_cloud_init": dsschema.StringAttribute{Computed: true, Sensitive: true, MarkdownDescription: "Cloud-init user data added to the bootstrap of every node of the cluster."},
+					"kubelet": dsschema.SingleNestedAttribute{Computed: true, Attributes: map[string]dsschema.Attribute{
+						"extra_args": dsschema.MapAttribute{Computed: true, ElementType: types.StringType},
+					}},
 					"contract_term": dsschema.StringAttribute{Computed: true},
 				},
 			},
@@ -242,7 +255,7 @@ func (d *mksClusterProfileDataSource) Schema(_ context.Context, _ datasource.Sch
 			"default_pod_subnet":        dsschema.StringAttribute{Computed: true},
 			"default_service_subnet":    dsschema.StringAttribute{Computed: true},
 			"default_ssh_key":           dsschema.StringAttribute{Computed: true},
-			"expose_ssh_key_choice":     dsschema.BoolAttribute{Computed: true, MarkdownDescription: "When true, a new cluster needs a node password or an SSH key (on the control plane or on a pool), unless the SKU has a default."},
+			"expose_ssh_key_choice":     dsschema.BoolAttribute{Computed: true, MarkdownDescription: "True when the SKU lets the user choose how to log in to the nodes. The resource needs `ssh_key` on the control plane either way."},
 			"has_default_user_password": dsschema.BoolAttribute{Computed: true, MarkdownDescription: "True when the SKU holds a default node password (the platform never shows it)."},
 			"contract_terms_months":     dsschema.ListAttribute{Computed: true, ElementType: types.Int64Type, MarkdownDescription: "Billing contract terms in months a cluster may pick."},
 			"version":                   dsschema.StringAttribute{Computed: true},

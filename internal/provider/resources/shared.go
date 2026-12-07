@@ -23,24 +23,6 @@ func SetPollIntervalForTesting(d time.Duration) (restore func()) {
 	return func() { pollInterval = old }
 }
 
-// workflowErrors extracts workflowStatus.resources[].errors[].raw.
-func workflowErrors(ws map[string]any) []string {
-	var out []string
-	resources, _ := ws["resources"].([]any)
-	for _, res := range resources {
-		rm, _ := res.(map[string]any)
-		errs, _ := rm["errors"].([]any)
-		for _, e := range errs {
-			if em, ok := e.(map[string]any); ok {
-				if raw, ok := em["raw"].(string); ok && raw != "" {
-					out = append(out, raw)
-				}
-			}
-		}
-	}
-	return out
-}
-
 // normalizedActionValue returns the comparable form of a desired_action value:
 // "" for null/unknown, otherwise the literal string. "none" stays as "none" since
 // it has explicit "do-nothing" semantics.
@@ -62,16 +44,27 @@ func metadataFromServer(base MetadataModel, srv apiv1.ObjectMeta, fromRead bool)
 	}
 	// Project and workspace are echoed inconsistently by the API; the configured scope is authoritative.
 	if fromRead || out.DisplayName.IsUnknown() || out.DisplayName.IsNull() {
-		out.DisplayName = nullableString(srv.DisplayName)
+		out.DisplayName = keepEmptyString(base.DisplayName, srv.DisplayName)
 	}
 	if fromRead || out.Description.IsUnknown() || out.Description.IsNull() {
-		out.Description = nullableString(srv.Description)
+		out.Description = keepEmptyString(base.Description, srv.Description)
 	}
 	out.Labels = reconcileStringMap(base.Labels, srv.Labels)
 	out.Annotations = reconcileStringMap(base.Annotations, srv.Annotations)
 	out.CreatedBy = userMetaFromSDK(srv.CreatedBy)
 	out.ModifiedBy = userMetaFromSDK(srv.ModifiedBy)
 	return out
+}
+
+// keepEmptyString returns what to store for an Optional+Computed string. The platform drops an empty
+// description or display name, so a read returns nothing for a value the configuration set to "". When
+// the prior value is "" and the server has nothing, "" is kept: reading it back as null would make every
+// later plan want to set "" again (RC-57827). Anything else follows the server, as nullableString does.
+func keepEmptyString(prior types.String, server string) types.String {
+	if server == "" && !prior.IsNull() && !prior.IsUnknown() && prior.ValueString() == "" {
+		return prior
+	}
+	return nullableString(server)
 }
 
 // reconcileStringMap returns what to store for an Optional+Computed map. The

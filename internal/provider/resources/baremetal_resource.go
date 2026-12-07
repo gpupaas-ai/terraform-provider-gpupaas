@@ -81,6 +81,7 @@ func (r *bareMetalResource) Schema(_ context.Context, _ resource.SchemaRequest, 
 		md.Attributes[k] = sa
 	}
 	useState := []planmodifier.String{stringplanmodifier.UseStateForUnknown()}
+	replaceUseState := []planmodifier.String{stringplanmodifier.UseStateForUnknown(), stringplanmodifier.RequiresReplace()}
 	resp.Schema = schema.Schema{
 		MarkdownDescription: "A first-class bare-metal machine (`dev.envmgmt.io/v1` `BareMetal`), created from a bare-metal SKU (BmProfile). " +
 			"Creating the resource provisions a machine from the SKU's inventory and waits until it is running, which takes many minutes. " +
@@ -108,19 +109,14 @@ func (r *bareMetalResource) Schema(_ context.Context, _ resource.SchemaRequest, 
 					},
 					"ssh_key": schema.StringAttribute{
 						Optional:            true,
-						MarkdownDescription: "Name of an existing SSH key in the instance's workspace to install. Set this, `user_password`, or both.",
-					},
-					"user_password": schema.StringAttribute{
-						Optional:  true,
-						Sensitive: true,
-						MarkdownDescription: "Password for the machine's user. Write-only: the API never returns it, so Terraform cannot detect a change made elsewhere. " +
-							"It is sent on create and again only when you change it here. It is stored in the Terraform state, so protect the state.",
+						MarkdownDescription: "Name of an existing SSH key in the instance's workspace to install: the way to log in to the machine. There is no password attribute. The platform installs it when the machine is created and cannot change it afterwards, so naming another key replaces the machine. Changing the public key of the `gpupaas_ssh_key` resource does not.",
+						PlanModifiers:       []planmodifier.String{stringplanmodifier.RequiresReplace()},
 					},
 					"datacenter": schema.StringAttribute{
 						Optional:            true,
 						Computed:            true,
-						PlanModifiers:       useState,
-						MarkdownDescription: "Datacenter the machine is placed in, one of the SKU's datacenters. Defaults to the SKU's only datacenter.",
+						PlanModifiers:       replaceUseState,
+						MarkdownDescription: "Datacenter the machine is placed in, one of the SKU's datacenters. Defaults to the SKU's only datacenter. A machine cannot be moved to another datacenter, so changing it replaces the machine.",
 					},
 					"vpc": schema.StringAttribute{
 						Optional:            true,
@@ -155,7 +151,6 @@ func (r *bareMetalResource) Schema(_ context.Context, _ resource.SchemaRequest, 
 						PlanModifiers:       []planmodifier.Int64{int64planmodifier.UseStateForUnknown()},
 						MarkdownDescription: "Contract term in months, one the SKU offers.",
 					},
-					"sharing": SharingResourceAttribute(),
 					"gpu_name": schema.StringAttribute{
 						Computed:            true,
 						PlanModifiers:       useState,
@@ -173,6 +168,7 @@ func (r *bareMetalResource) Schema(_ context.Context, _ resource.SchemaRequest, 
 					},
 				},
 			},
+			"redeploy_trigger": redeployTriggerAttribute("bare-metal instance"),
 			"desired_action": schema.StringAttribute{
 				Optional: true,
 				MarkdownDescription: "A power action to run on the machine: `start`, `stop`, `power_cycle` (force power off and back on), " +
@@ -204,11 +200,6 @@ func (r *bareMetalResource) Schema(_ context.Context, _ resource.SchemaRequest, 
 					"private_ip":  schema.StringAttribute{Computed: true},
 					"public_ip":   schema.StringAttribute{Computed: true},
 					"user_name":   schema.StringAttribute{Computed: true, MarkdownDescription: "User to log in as."},
-					"platform":    schema.StringAttribute{Computed: true},
-					"gpus":        schema.StringAttribute{Computed: true},
-					"vcpus":       schema.StringAttribute{Computed: true},
-					"memory_gib":  schema.StringAttribute{Computed: true},
-					"network":     schema.StringAttribute{Computed: true},
 				},
 			},
 		},
@@ -252,9 +243,8 @@ func (t *bareMetalTimeoutsModel) get(kind string, def time.Duration, diags *diag
 	return d
 }
 
-// addBareMetalFailure turns a failed run into a Terraform error with the status and the reason,
-// plus the workflow error and log excerpt of the compute instance behind the machine: the
-// machine's own reason is generic ("due to an internal error").
+// addBareMetalFailure turns a failed run into a Terraform error with the status and the platform's reason. The
+// workflow errors and logs behind the machine are internal and are not shown (RC-58063).
 func (r *bareMetalResource) addBareMetalFailure(ctx context.Context, diags *diag.Diagnostics, summary, project, workspace, name string, err error) {
 	var failed *typed.BareMetalFailedError
 	if !errors.As(err, &failed) {
@@ -262,13 +252,7 @@ func (r *bareMetalResource) addBareMetalFailure(ctx context.Context, diags *diag
 		return
 	}
 	msg := fmt.Sprintf("Status %q after %q: %s", failed.Phase, failed.Action, failed.Reason)
-	details := hiddenInstanceFailure(ctx, hiddenInstances(r.pd, project, workspace), name, failed.Reason)
-	if details == "" && failed.BareMetal != nil && failed.BareMetal.Status.ReasonDetail != "" {
-		// The compute instance behind the machine is gone or unreadable (after a teardown, for
-		// example): the machine's own detail still names the cause.
-		details = "\n\nWorkflow details:\n  " + truncate(failed.BareMetal.Status.ReasonDetail, 700)
-	}
-	diags.AddError(summary, msg+details)
+	diags.AddError(summary, msg)
 }
 
 // bareMetalSettled is the wait predicate for an update: the machine is up or down, not mid-change.
@@ -304,6 +288,8 @@ func bareMetalGone(maxStale int) func(*apiv1.BareMetal) (bool, error) {
 }
 
 func (r *bareMetalResource) Create(ctx context.Context, req resource.CreateRequest, resp *resource.CreateResponse) {
+	defer func() { resp.Diagnostics.Append(recordMetadataUserSet(ctx, req.Config, resp.Private)...) }()
+	defer func() { resp.Diagnostics.Append(keepPlannedNullMetadata(ctx, req.Plan, &resp.State)...) }()
 	if r.pd == nil {
 		resp.Diagnostics.AddError("Provider not configured", "Provider data is nil; check provider configuration.")
 		return
@@ -407,6 +393,11 @@ func (r *bareMetalResource) Read(ctx context.Context, req resource.ReadRequest, 
 }
 
 func (r *bareMetalResource) Update(ctx context.Context, req resource.UpdateRequest, resp *resource.UpdateResponse) {
+	defer func() { resp.Diagnostics.Append(recordMetadataUserSet(ctx, req.Config, resp.Private)...) }()
+	defer func() { resp.Diagnostics.Append(keepPlannedNullMetadata(ctx, req.Plan, &resp.State)...) }()
+	defer func() {
+		resp.Diagnostics.Append(keepPlannedStatus(ctx, req.Plan, &resp.State, append(append([]string{}, bmStableStatus...), "public_ip")...)...)
+	}()
 	if r.pd == nil {
 		return
 	}
@@ -441,7 +432,11 @@ func (r *bareMetalResource) Update(ctx context.Context, req resource.UpdateReque
 	// fails, the action must still show as pending in the next plan instead of being recorded as done.
 	interim := plan
 	interim.DesiredAction = state.DesiredAction
-	if !sameBareMetalRequest(obj, current) {
+	// A redeploy asked for with redeploy_trigger sends the spec even when it equals what the API holds; the state keeps the
+	// previous trigger until the run has finished, so a failed redeploy shows again in the next plan.
+	redeploy := redeployRequested(plan.RedeployTrigger, state.RedeployTrigger)
+	interim.RedeployTrigger = state.RedeployTrigger
+	if redeploy || !sameBareMetalRequest(obj, current) {
 		stored, err := machines.Update(ctx, obj, gpupaas.UpdateOptions{})
 		if err != nil {
 			handleAPIError(&resp.Diagnostics, err, "Update bare metal", nil)

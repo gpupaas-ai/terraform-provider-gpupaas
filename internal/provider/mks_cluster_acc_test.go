@@ -82,12 +82,14 @@ resource "gpupaas_kubernetes_cluster" "c" {
   spec = {
     profile_name       = "mks-oneclick-1"
     kubernetes_version = %q
+    location           = "default-dc"
     control_plane = {
       node_count = 1
       sku_name   = "bmaas-test-1"
       sku_type   = "BMAAS"
       os_image   = "ubuntu-26"
       ssh_key    = "mine"
+      network    = { vpc = "vpc-a", subnet = "sub-0" }
     }
 %s
   }
@@ -97,7 +99,7 @@ resource "gpupaas_kubernetes_cluster" "c" {
 }
 
 func pool(name string, count int) string {
-	return fmt.Sprintf(`{ name = %q, node_count = %d, sku_name = "bmaas-test-1", sku_type = "BMAAS", os_image = "ubuntu-26" }`, name, count)
+	return fmt.Sprintf(`{ name = %q, node_count = %d, sku_name = "bmaas-test-1", sku_type = "BMAAS", os_image = "ubuntu-26", ssh_key = "mine", network = { vpc = "vpc-a", subnet = "sub-0" } }`, name, count)
 }
 
 func checkCluster(srv *clusterapi.Server, check func(*apiv1.MKSCluster) error) resource.TestCheckFunc {
@@ -270,10 +272,9 @@ func TestAccMKSCluster_clientSideSettingsDoNotReapplyTheCluster(t *testing.T) {
 				},
 			},
 			{
-				// Only timeouts and force_destroy change: Terraform updates its state and sends nothing.
-				Config: clusterConfig(srv.URL, "1.36", "", "  force_destroy = true\n  timeouts = { create = \"30m\" }"),
+				// Only the timeouts change: Terraform updates its state and sends nothing.
+				Config: clusterConfig(srv.URL, "1.36", "", "  timeouts = { create = \"30m\" }"),
 				Check: resource.ComposeAggregateTestCheckFunc(
-					resource.TestCheckResourceAttr(mksAddr, "force_destroy", "true"),
 					resource.TestCheckResourceAttr(mksAddr, "status.phase", "running"),
 					func(_ *terraform.State) error {
 						if n := countMKS(srv, "POST "); n != posts {
@@ -314,7 +315,8 @@ resource "gpupaas_kubernetes_cluster" "c" {
   spec = {
     profile_name       = "mks-oneclick-1"
     kubernetes_version = "1.36"
-    control_plane      = { node_count = 1 }
+    location           = "default-dc"
+    control_plane      = { node_count = 1, sku_name = "bmaas-test-1", os_image = "ubuntu-26", ssh_key = "mine", network = { vpc = "vpc-a", subnet = "sub-0" } }
   }
 }
 `, testProject)
@@ -331,12 +333,11 @@ resource "gpupaas_kubernetes_cluster" "c" {
 			Check: resource.ComposeAggregateTestCheckFunc(
 				resource.TestCheckResourceAttr(mksAddr, "id", "system-catalog/c1"),
 				resource.TestCheckResourceAttr(mksAddr, "status.phase", "running"),
-				// Nothing was configured for the SKU: the profile defaults apply and stay out of the plan.
-				resource.TestCheckNoResourceAttr(mksAddr, "spec.control_plane.sku_name"),
+				resource.TestCheckResourceAttr(mksAddr, "spec.control_plane.sku_name", "bmaas-test-1"),
 				func(_ *terraform.State) error {
 					c := srv.Cluster(testProject, "", "c1")
 					if c == nil || c.Spec.ControlPlane.SKUName != "bmaas-test-1" || c.Spec.ControlPlane.OSImage != "ubuntu-26" {
-						return fmt.Errorf("profile defaults were not applied: %#v", c)
+						return fmt.Errorf("the SKU and image were not sent: %#v", c)
 					}
 					return nil
 				},
@@ -362,11 +363,11 @@ func TestAccMKSCluster_planTimeValidation(t *testing.T) {
 		{"sku typo", strings.Replace(clusterConfig(srv.URL, "1.36", "", ""), `"bmaas-test-1"`, `"bmaas-test-2"`, 1), `Did you mean "bmaas-test-1"?`},
 		{"image", strings.Replace(clusterConfig(srv.URL, "1.36", "", ""), `"ubuntu-26"`, `"ubuntu-99"`, 1), `allows these image values: ubuntu-26`},
 		{"sku type", strings.Replace(clusterConfig(srv.URL, "1.36", "", ""), `"BMAAS"`, `"VMAAS"`, 1), `SKU type values: BMAAS`},
-		{"location", clusterConfig(srv.URL, "1.36", `    location = "mars-dc"`, ""), `allows these datacenter values: default-dc; got "mars-dc"`},
+		{"location", strings.Replace(clusterConfig(srv.URL, "1.36", "", ""), `"default-dc"`, `"mars-dc"`, 1), `allows these datacenter values: default-dc; got "mars-dc"`},
 		{"cni", clusterConfig(srv.URL, "1.36", `    networking = { cni_name = "Cilium" }`, ""), `supports Calico 3.32.2`},
 		{"duplicate pool", clusterConfig(srv.URL, "1.36", "    worker_pools = ["+pool("a", 1)+", "+pool("a", 2)+"]", ""), `Worker pool "a" is defined twice`},
 		{"empty control plane", strings.Replace(clusterConfig(srv.URL, "1.36", "", ""), "node_count = 1", "node_count = 0", 1), `at least one control-plane node`},
-		{"worker sku", clusterConfig(srv.URL, "1.36", `    worker_pools = [{ name = "w", node_count = 1, sku_name = "nope" }]`, ""), `Profile "mks-oneclick-1" allows these SKU values`},
+		{"worker sku", clusterConfig(srv.URL, "1.36", `    worker_pools = [{ name = "w", node_count = 1, sku_name = "nope", os_image = "ubuntu-26", network = { vpc = "vpc-a", subnet = "sub-0" } }]`, ""), `Profile "mks-oneclick-1" allows these SKU values`},
 	}
 	var steps []resource.TestStep
 	for _, c := range cases {
@@ -393,8 +394,8 @@ func TestAccMKSCluster_provisionFailureIsReportedAndCleanedUp(t *testing.T) {
 	})
 }
 
-func TestAccMKSCluster_provisionFailureShowsTheNodeCause(t *testing.T) {
-	// The cluster only says "a node failed"; the cause lives on the failed node's compute instance.
+func TestAccMKSCluster_provisionFailureShowsOnlyThePlatformReason(t *testing.T) {
+	// The cluster only says "a node failed"; the node's workflow cause is internal and not shown (RC-58063).
 	srv, _ := newMKSMock(t, clusterapi.Options{})
 	srv.FailProvision = func(string) string { return "Couldn't provision cluster c1 because a node failed to provision." }
 	srv.NodeFailure = func(string) string {
@@ -405,14 +406,14 @@ func TestAccMKSCluster_provisionFailureShowsTheNodeCause(t *testing.T) {
 		CheckDestroy:             checkMKSGone(srv),
 		Steps: []resource.TestStep{{
 			Config:      clusterConfig(srv.URL, "1.36", "", ""),
-			ExpectError: errRe(`Node c1-node-m0 failed: Failed to execute Node Provisioning handler: Bond configuration failed (exit=124).`),
+			ExpectError: errRe(`Couldn't provision cluster c1 because a node failed to provision.`),
 		}},
 	})
 }
 
-func TestAccMKSCluster_provisionFailureShowsTheClusterWorkflowCause(t *testing.T) {
-	// Before any node exists the cause is on the cluster's own instance (live example on QC:
-	// "no healthy agents found"), while the cluster itself only says "temporarily unavailable".
+func TestAccMKSCluster_provisionFailureDoesNotShowTheClusterWorkflowCause(t *testing.T) {
+	// Before any node exists the cause is on the cluster's own instance (live example on QC: "no healthy agents found").
+	// It is internal and not shown; the cluster's own reason is (RC-58063).
 	srv, _ := newMKSMock(t, clusterapi.Options{})
 	srv.FailProvision = func(string) string { return "Couldn't provision cluster c1; provisioning is temporarily unavailable." }
 	srv.ClusterFailure = func(string) string { return "no healthy agents found. assigned agents: agent-a, agent-b" }
@@ -421,7 +422,7 @@ func TestAccMKSCluster_provisionFailureShowsTheClusterWorkflowCause(t *testing.T
 		CheckDestroy:             checkMKSGone(srv),
 		Steps: []resource.TestStep{{
 			Config:      clusterConfig(srv.URL, "1.36", "", ""),
-			ExpectError: errRe(`Cluster workflow c1 failed: no healthy agents found. assigned agents: agent-a, agent-b`),
+			ExpectError: errRe(`provisioning is temporarily unavailable`),
 		}},
 	})
 }
@@ -515,59 +516,58 @@ data "gpupaas_kubernetes_sku" "p" {
 func TestAccMKSCluster_failedCreateKeepsTheStoredClusterInState(t *testing.T) {
 	// The live API stores the cluster in ERROR and still fails the create call (for example
 	// when starting the provisioning fails). The cluster must stay tracked so it gets cleaned up.
-	srv, _ := newMKSMock(t, clusterapi.Options{})
+	srv, cs := newMKSMock(t, clusterapi.Options{})
 	srv.RejectAfterStore = func(string) string { return "volume backend is not reachable" }
+	cfg := clusterConfig(srv.URL, "1.36", "", "")
 	resource.Test(t, resource.TestCase{
 		ProtoV6ProviderFactories: protoFactories(),
 		CheckDestroy:             checkMKSGone(srv),
-		Steps: []resource.TestStep{{
-			Config:      clusterConfig(srv.URL, "1.36", "", ""),
-			ExpectError: errRe(`The platform kept the cluster in status "error"`),
-			Check:       func(_ *terraform.State) error { return nil },
-		}},
+		Steps: []resource.TestStep{
+			{
+				Config:      cfg,
+				ExpectError: errRe(`The platform kept the cluster in status "error"`),
+				Check:       func(_ *terraform.State) error { return nil },
+			},
+			{
+				// A cluster that failed before anything was created cannot be removed by the provider: the platform allows a
+				// forced delete for administrators only, and there is no forced delete here.
+				Config:      cfg,
+				Destroy:     true,
+				ExpectError: errRe(`only a platform administrator can remove it`),
+			},
+			{
+				// An administrator removes the record; the next destroy has nothing left to do.
+				PreConfig: func() { adminForceDelete(t, cs) },
+				Config:    cfg,
+				Destroy:   true,
+			},
+		},
 	})
+}
+
+// adminForceDelete does what an operations administrator does in the console: a forced delete of cluster c1.
+func adminForceDelete(t *testing.T, cs clientset.Interface) {
+	t.Helper()
+	if err := cs.V1alpha1().Workspaces(testProject).MKSClusters(mksWorkspace).Delete(context.Background(), "c1", gpupaas.DeleteOptions{IgnoreNotFound: true, Force: true}); err != nil {
+		t.Fatalf("forced delete: %v", err)
+	}
 }
 
 func TestAccMKSCluster_missingSSHKeyIsReportedByTheAPIAndCleanedUp(t *testing.T) {
 	// A key created in the same configuration has a known name but does not exist at plan time,
 	// so existence is not checked in the plan. The API rejects the create (and keeps the record in
 	// ERROR); the provider must report that and still be able to remove the cluster.
-	srv, _ := newMKSMock(t, clusterapi.Options{SSHKeys: []string{"other"}})
+	srv, cs := newMKSMock(t, clusterapi.Options{SSHKeys: []string{"other"}})
+	cfg := clusterConfig(srv.URL, "1.36", "", "") // uses ssh_key = "mine"
 	resource.Test(t, resource.TestCase{
 		ProtoV6ProviderFactories: protoFactories(),
 		CheckDestroy:             checkMKSGone(srv),
-		Steps: []resource.TestStep{{
-			Config:      clusterConfig(srv.URL, "1.36", "", ""), // uses ssh_key = "mine"
-			ExpectError: errRe(`SSH key "mine" doesn't exist`),
-		}},
-	})
-}
-
-func TestAccMKSCluster_profileDefaultSSHKeyIsOnlyUsedWhenItExists(t *testing.T) {
-	// The profile's default key "mine" does not exist in this workspace, so none is sent.
-	srv, _ := newMKSMock(t, clusterapi.Options{SSHKeys: []string{"other"}})
-	cfg := providerBlock(srv.URL) + fmt.Sprintf(`
-resource "gpupaas_kubernetes_cluster" "c" {
-  metadata = { name = "c1", project = %q, workspace = %q }
-  spec = {
-    profile_name       = "mks-oneclick-1"
-    kubernetes_version = "1.36"
-    control_plane      = { node_count = 1 }
-  }
-}
-`, testProject, mksWorkspace)
-	resource.Test(t, resource.TestCase{
-		ProtoV6ProviderFactories: protoFactories(),
-		CheckDestroy:             checkMKSGone(srv),
-		Steps: []resource.TestStep{{
-			Config: cfg,
-			Check: checkCluster(srv, func(c *apiv1.MKSCluster) error {
-				if c.Spec.ControlPlane.SSHKey != "" {
-					return fmt.Errorf("a key that does not exist was sent: %q", c.Spec.ControlPlane.SSHKey)
-				}
-				return nil
-			}),
-		}},
+		Steps: []resource.TestStep{
+			{Config: cfg, ExpectError: errRe(`SSH key "mine" doesn't exist`)},
+			// The record stays in ERROR and the provider does not force-delete it: that needs an administrator.
+			{Config: cfg, Destroy: true, ExpectError: errRe(`only a platform administrator can remove it`)},
+			{PreConfig: func() { adminForceDelete(t, cs) }, Config: cfg, Destroy: true},
+		},
 	})
 }
 
@@ -586,7 +586,7 @@ func TestAccMKSCluster_updateThatFailsWhileTheClusterStaysRunningIsReported(t *t
 			{Config: clusterConfig(srv.URL, "1.36", "", "")},
 			{
 				Config:      clusterConfig(srv.URL, "1.36", "    worker_pools = ["+pool("pool-a", 1)+"]", ""),
-				ExpectError: errRe(`Bond configuration failed (exit=124).`),
+				ExpectError: errRe(`Cluster update failed`),
 			},
 		},
 	})

@@ -3,6 +3,7 @@ package client
 import (
 	"context"
 	"fmt"
+	"sort"
 
 	gpupaas "github.com/gpupaas-ai/gpupaas-go"
 	apiv1 "github.com/gpupaas-ai/gpupaas-go/apis/v1alpha1"
@@ -34,6 +35,7 @@ func newFakeV1alpha1() *fakeV1alpha1 {
 		bmProfiles:       map[string]*apiv1.BmProfile{},
 		vmInstances:      map[string]*apiv1.VMInstance{},
 		vmProfiles:       map[string]*apiv1.VMProfile{},
+		vpcs:             map[string]map[string]*apiv1.Vpc{},
 		computeInstances: map[string]*apiv1.ComputeInstance{},
 	}
 }
@@ -51,6 +53,7 @@ type fakeV1alpha1 struct {
 	bmProfiles       map[string]*apiv1.BmProfile
 	vmInstances      map[string]*apiv1.VMInstance
 	vmProfiles       map[string]*apiv1.VMProfile
+	vpcs             map[string]map[string]*apiv1.Vpc // datacenter -> name: VPCs belong to a datacenter
 	computeInstances map[string]*apiv1.ComputeInstance
 }
 
@@ -80,6 +83,9 @@ func (f *fakeV1alpha1) BmProfiles(project string) typed.BmProfileInterface {
 }
 func (f *fakeV1alpha1) VMInstances(project string) typed.VMInstanceInterface {
 	return &fakeVMInstances{f: f, project: project}
+}
+func (f *fakeV1alpha1) Vpcs(project string) typed.VpcInterface {
+	return &fakeVpcs{f: f, project: project}
 }
 func (f *fakeV1alpha1) VMProfiles(project string) typed.VMProfileInterface {
 	return &fakeVMProfiles{f: f, project: project}
@@ -220,6 +226,15 @@ func (s *fakeSshKeys) Create(_ context.Context, obj *apiv1.SshKey, _ gpupaas.Cre
 	return cp.DeepCopyObject().(*apiv1.SshKey), nil
 }
 
+func (s *fakeSshKeys) Update(_ context.Context, obj *apiv1.SshKey, _ gpupaas.UpdateOptions) (*apiv1.SshKey, error) {
+	cp := obj.DeepCopyObject().(*apiv1.SshKey)
+	cp.TypeMeta = apiv1.TypeMeta{APIVersion: apiv1.APIVersion, Kind: apiv1.KindSshKey}
+	cp.Metadata.Project, cp.Metadata.Workspace = s.project, s.workspace
+	cp.Status = apiv1.SshKeyStatus{Status: "success"}
+	s.f.sshKeys[s.key(cp.Metadata.Name)] = cp
+	return cp.DeepCopyObject().(*apiv1.SshKey), nil
+}
+
 func (s *fakeSshKeys) Get(_ context.Context, name string, _ gpupaas.GetOptions) (*apiv1.SshKey, error) {
 	if x, ok := s.f.sshKeys[s.key(name)]; ok {
 		return x.DeepCopyObject().(*apiv1.SshKey), nil
@@ -262,6 +277,15 @@ func (s *fakeSecurityGroups) Create(_ context.Context, obj *apiv1.SecurityGroup,
 	if _, ok := s.f.securityGroups[s.key(obj.Metadata.Name)]; ok {
 		return nil, &gpupaas.APIError{StatusCode: 409, Message: fmt.Sprintf("security group %q already exists", obj.Metadata.Name)}
 	}
+	cp := obj.DeepCopyObject().(*apiv1.SecurityGroup)
+	cp.TypeMeta = apiv1.TypeMeta{APIVersion: apiv1.APIVersion, Kind: apiv1.KindSecurityGroup}
+	cp.Metadata.Project, cp.Metadata.Workspace = s.project, s.workspace
+	cp.Status = apiv1.SecurityGroupStatus{Status: "success"}
+	s.f.securityGroups[s.key(cp.Metadata.Name)] = cp
+	return cp.DeepCopyObject().(*apiv1.SecurityGroup), nil
+}
+
+func (s *fakeSecurityGroups) Update(_ context.Context, obj *apiv1.SecurityGroup, _ gpupaas.UpdateOptions) (*apiv1.SecurityGroup, error) {
 	cp := obj.DeepCopyObject().(*apiv1.SecurityGroup)
 	cp.TypeMeta = apiv1.TypeMeta{APIVersion: apiv1.APIVersion, Kind: apiv1.KindSecurityGroup}
 	cp.Metadata.Project, cp.Metadata.Workspace = s.project, s.workspace
@@ -764,5 +788,53 @@ func (p *fakeVMProfiles) List(_ context.Context, _ gpupaas.ListOptions) (*apiv1.
 			out.Items = append(out.Items, *x.DeepCopyObject().(*apiv1.VMProfile))
 		}
 	}
+	return out, nil
+}
+
+const fakeDefaultDatacenter = "default-dc"
+
+type fakeVpcs struct {
+	f       *fakeV1alpha1
+	project string
+}
+
+// datacenterVpcs returns the VPCs of the named datacenter, "default-dc" when none is named, as a live controller does.
+func (v *fakeVpcs) datacenterVpcs(datacenter string) (map[string]*apiv1.Vpc, error) {
+	if datacenter == "" {
+		datacenter = fakeDefaultDatacenter
+	}
+	if datacenter != fakeDefaultDatacenter {
+		if _, known := v.f.vpcs[datacenter]; !known {
+			return nil, &gpupaas.APIError{StatusCode: 400, Message: "unable to list vpcs: datacenter not found"}
+		}
+	}
+	return v.f.vpcs[datacenter], nil
+}
+
+func (v *fakeVpcs) Get(_ context.Context, name string, opts gpupaas.GetOptions) (*apiv1.Vpc, error) {
+	set, err := v.datacenterVpcs(opts.Datacenter)
+	if err != nil {
+		return nil, err
+	}
+	if x, ok := set[name]; ok {
+		out := x.DeepCopyObject().(*apiv1.Vpc)
+		out.Metadata.Project = v.project
+		return out, nil
+	}
+	return nil, notFound("vpc", name)
+}
+
+func (v *fakeVpcs) List(_ context.Context, opts gpupaas.ListOptions) (*apiv1.VpcList, error) {
+	set, err := v.datacenterVpcs(opts.Datacenter)
+	if err != nil {
+		return nil, err
+	}
+	out := &apiv1.VpcList{}
+	for _, x := range set {
+		item := x.DeepCopyObject().(*apiv1.Vpc)
+		item.Metadata.Project = v.project
+		out.Items = append(out.Items, *item)
+	}
+	sort.Slice(out.Items, func(i, j int) bool { return out.Items[i].Metadata.Name < out.Items[j].Metadata.Name })
 	return out, nil
 }

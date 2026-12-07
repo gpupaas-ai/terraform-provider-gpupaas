@@ -141,8 +141,8 @@ Terraform may not know a value until apply (`ssh_key = other.thing.output`). Our
 - **Removing a block** platform would otherwise keep (`sharing` on a volume): send explicit "none".
 
 ### 6.3 Fields platform does not store
-API accepts value, never returns it (VM `description`, passwords): keep configured value when platform says nothing
-(`vmModelFromServer`, `keepOrDrift`, `keptPassword`). Drift only when it returns something different. Absent != changed.
+API accepts value, never returns it (VM `description`): keep configured value when platform says nothing
+(`vmModelFromServer`, `keepOrDrift`). Drift only when it returns something different. Absent != changed.
 
 ### 6.4 Errors
 - `handleAPIError`; never read status codes yourself.

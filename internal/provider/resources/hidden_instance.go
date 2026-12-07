@@ -53,17 +53,6 @@ func listPages[T any](fetch func(opts gpupaas.ListOptions) (items []T, next stri
 	return all, nil
 }
 
-// listAllInstances reads every compute instance of a project or workspace.
-func listAllInstances(ctx context.Context, ci typed.ComputeInstanceInterface) ([]apiv1.ComputeInstance, error) {
-	return listPages(func(opts gpupaas.ListOptions) ([]apiv1.ComputeInstance, string, error) {
-		list, err := ci.List(ctx, opts)
-		if err != nil {
-			return nil, "", err
-		}
-		return list.Items, list.Metadata.Continue, nil
-	})
-}
-
 // clusterOwning returns which of the clusters an instance belongs to: the longest cluster name that
 // is the instance name, or a prefix of it followed by "-". A cluster "prod" must not claim the
 // nodes of a cluster "prod-east". It returns "" when none matches.
@@ -78,33 +67,6 @@ func clusterOwning(instance string, clusters []string) string {
 		}
 	}
 	return owner
-}
-
-// hiddenInstanceFailure describes why the compute instance behind a first-class object failed: its
-// workflow errors and a log excerpt. Best effort: it returns "" when nothing can be read.
-func hiddenInstanceFailure(ctx context.Context, ci typed.ComputeInstanceInterface, name, reason string) string {
-	inst, err := ci.Get(ctx, name, gpupaas.GetOptions{})
-	if err != nil {
-		return ""
-	}
-	var b strings.Builder
-	errs := workflowErrors(inst.Status.WorkflowStatus)
-	if len(errs) == 0 && inst.Status.Reason != "" && inst.Status.Reason != reason {
-		errs = []string{inst.Status.Reason}
-	}
-	for _, e := range errs {
-		fmt.Fprintf(&b, "\n  %s", truncate(e, 700))
-	}
-	if lg, lerr := ci.FailureLog(ctx, name, 12); lerr == nil && len(lg.Lines) > 0 {
-		b.WriteString("\n  Log excerpt:")
-		for _, line := range lg.Lines {
-			fmt.Fprintf(&b, "\n    %s", truncate(line, 300))
-		}
-	}
-	if b.Len() == 0 {
-		return ""
-	}
-	return "\n\nWorkflow details:" + b.String()
 }
 
 // maxHiddenReadErrors is how many consecutive failed reads of a backing compute instance are

@@ -121,19 +121,14 @@ func (r *vmResource) Schema(_ context.Context, _ resource.SchemaRequest, resp *r
 					},
 					"ssh_key": schema.StringAttribute{
 						Optional:            true,
-						MarkdownDescription: "Name of an existing SSH key in the VM's workspace to install. Set this, `guest_password`, or both.",
-					},
-					"guest_password": schema.StringAttribute{
-						Optional:  true,
-						Sensitive: true,
-						MarkdownDescription: "Password for the VM's user. Write-only: the API never returns it, so Terraform cannot detect a change made elsewhere. " +
-							"It is sent on create and again only when you change it here. It is stored in the Terraform state, so protect the state.",
+						MarkdownDescription: "Name of an existing SSH key in the VM's workspace to install: the way to log in to the VM. There is no password attribute. The platform installs it when the VM is created and cannot change it afterwards, so naming another key replaces the VM. Changing the public key of the `gpupaas_ssh_key` resource does not.",
+						PlanModifiers:       []planmodifier.String{stringplanmodifier.RequiresReplace()},
 					},
 					"datacenter": schema.StringAttribute{
 						Optional:            true,
 						Computed:            true,
-						PlanModifiers:       useState,
-						MarkdownDescription: "Datacenter the VM is placed in, one of the SKU's datacenters. Defaults to the SKU's only datacenter.",
+						PlanModifiers:       replaceUseState,
+						MarkdownDescription: "Datacenter the VM is placed in, one of the SKU's datacenters. Defaults to the SKU's only datacenter. The platform cannot move a VM to another datacenter, so changing it replaces the VM.",
 					},
 					"vpc": schema.StringAttribute{
 						Optional:            true,
@@ -165,10 +160,10 @@ func (r *vmResource) Schema(_ context.Context, _ resource.SchemaRequest, resp *r
 						Optional: true,
 						Computed: true,
 						MarkdownDescription: "Boot disk size in GB, within the SKU's range and a multiple of its step above the minimum. " +
-							"Defaults to the SKU's minimum: Terraform sends it explicitly, because the platform's own default is 40 GB, which can be more than the SKU or the host allows. Changing it replaces the VM.",
-						PlanModifiers: []planmodifier.Int64{int64planmodifier.UseStateForUnknown(), int64planmodifier.RequiresReplace()},
+							"Defaults to the SKU's minimum: Terraform sends it explicitly, because the platform's own default is 40 GB, which can be more than the SKU or the host allows. " +
+							"It can be increased on an existing VM, which resizes the disk in place and does not replace the VM; it cannot be decreased (the plan fails).",
+						PlanModifiers: []planmodifier.Int64{int64planmodifier.UseStateForUnknown()},
 					},
-					"sharing": SharingResourceAttribute(),
 					"gpu_model": schema.StringAttribute{
 						Computed:            true,
 						PlanModifiers:       useState,
@@ -186,6 +181,7 @@ func (r *vmResource) Schema(_ context.Context, _ resource.SchemaRequest, resp *r
 					},
 				},
 			},
+			"redeploy_trigger": redeployTriggerAttribute("VM"),
 			"desired_action": schema.StringAttribute{
 				Optional: true,
 				MarkdownDescription: "A power action to run on the VM: `start`, `stop` or `reboot`. " +
@@ -262,9 +258,8 @@ func (t *vmTimeoutsModel) get(kind string, def time.Duration, diags *diag.Diagno
 	return d
 }
 
-// addVMFailure turns a failed run into a Terraform error with the status and the reason, plus the
-// workflow error and log excerpt of the compute instance behind the VM: the VM's own reason is generic
-// ("due to an internal error").
+// addVMFailure turns a failed run into a Terraform error with the status and the platform's reason. The workflow
+// errors and logs behind the VM are internal and are not shown (RC-58063).
 func (r *vmResource) addVMFailure(ctx context.Context, diags *diag.Diagnostics, summary, project, workspace, name string, err error) {
 	var failed *typed.VMInstanceFailedError
 	if !errors.As(err, &failed) {
@@ -272,13 +267,7 @@ func (r *vmResource) addVMFailure(ctx context.Context, diags *diag.Diagnostics, 
 		return
 	}
 	msg := fmt.Sprintf("Status %q after %q: %s", failed.Phase, failed.Action, failed.Reason)
-	details := hiddenInstanceFailure(ctx, hiddenInstances(r.pd, project, workspace), name, failed.Reason)
-	if details == "" && failed.VMInstance != nil && failed.VMInstance.Status.ReasonDetail != "" {
-		// The compute instance behind the VM is gone or unreadable (after a teardown, for example): the VM's
-		// own detail still names the cause.
-		details = "\n\nWorkflow details:\n  " + truncate(failed.VMInstance.Status.ReasonDetail, 700)
-	}
-	diags.AddError(summary, msg+details)
+	diags.AddError(summary, msg)
 }
 
 // vmSettled is the wait predicate for an update: the VM is up or down, not mid-change.
@@ -313,6 +302,8 @@ func vmGone(maxStale int) func(*apiv1.VMInstance) (bool, error) {
 }
 
 func (r *vmResource) Create(ctx context.Context, req resource.CreateRequest, resp *resource.CreateResponse) {
+	defer func() { resp.Diagnostics.Append(recordMetadataUserSet(ctx, req.Config, resp.Private)...) }()
+	defer func() { resp.Diagnostics.Append(keepPlannedNullMetadata(ctx, req.Plan, &resp.State)...) }()
 	if r.pd == nil {
 		resp.Diagnostics.AddError("Provider not configured", "Provider data is nil; check provider configuration.")
 		return
@@ -410,6 +401,11 @@ func (r *vmResource) Read(ctx context.Context, req resource.ReadRequest, resp *r
 }
 
 func (r *vmResource) Update(ctx context.Context, req resource.UpdateRequest, resp *resource.UpdateResponse) {
+	defer func() { resp.Diagnostics.Append(recordMetadataUserSet(ctx, req.Config, resp.Private)...) }()
+	defer func() { resp.Diagnostics.Append(keepPlannedNullMetadata(ctx, req.Plan, &resp.State)...) }()
+	defer func() {
+		resp.Diagnostics.Append(keepPlannedStatus(ctx, req.Plan, &resp.State, append(append([]string{}, vmStableStatus...), "public_ip")...)...)
+	}()
 	if r.pd == nil {
 		return
 	}
@@ -444,7 +440,11 @@ func (r *vmResource) Update(ctx context.Context, req resource.UpdateRequest, res
 	// fails, the action must still show as pending in the next plan instead of being recorded as done.
 	interim := plan
 	interim.DesiredAction = state.DesiredAction
-	if !sameVMRequest(obj, current) {
+	// A redeploy asked for with redeploy_trigger sends the spec even when it equals what the API holds; the state keeps the
+	// previous trigger until the run has finished, so a failed redeploy shows again in the next plan.
+	redeploy := redeployRequested(plan.RedeployTrigger, state.RedeployTrigger)
+	interim.RedeployTrigger = state.RedeployTrigger
+	if redeploy || !sameVMRequest(obj, current) {
 		stored, err := machines.Update(ctx, obj, gpupaas.UpdateOptions{})
 		if err != nil {
 			handleAPIError(&resp.Diagnostics, err, "Update VM", nil)
@@ -458,6 +458,14 @@ func (r *vmResource) Update(ctx context.Context, req resource.UpdateRequest, res
 		}
 		if err != nil {
 			r.addVMFailure(ctx, &resp.Diagnostics, "VM update failed", project, workspace, name, err)
+			return
+		}
+		// A resize the platform did not apply must not look like a success: the VM keeps its old disk, and the state
+		// shows the size the platform holds.
+		if want := plan.Spec.BootDiskSize; want.ValueInt64() > 0 && want.ValueInt64() != state.Spec.BootDiskSize.ValueInt64() && done != nil &&
+			done.Spec.BootDiskSize != 0 && int64(done.Spec.BootDiskSize) != want.ValueInt64() {
+			resp.Diagnostics.AddError("The platform did not resize the boot disk",
+				fmt.Sprintf("The update finished, but the boot disk is still %d GB, not the %d GB in the configuration. The VM was not replaced and its data is untouched. Check whether the platform supports resizing this VM's disk.", done.Spec.BootDiskSize, want.ValueInt64()))
 			return
 		}
 	}

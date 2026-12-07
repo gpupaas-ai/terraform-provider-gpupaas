@@ -10,8 +10,6 @@ import (
 	"github.com/hashicorp/terraform-plugin-framework/path"
 	"github.com/hashicorp/terraform-plugin-framework/resource"
 	"github.com/hashicorp/terraform-plugin-framework/resource/schema"
-	"github.com/hashicorp/terraform-plugin-framework/resource/schema/listplanmodifier"
-	"github.com/hashicorp/terraform-plugin-framework/resource/schema/objectplanmodifier"
 	"github.com/hashicorp/terraform-plugin-framework/resource/schema/planmodifier"
 	"github.com/hashicorp/terraform-plugin-framework/resource/schema/stringplanmodifier"
 	"github.com/hashicorp/terraform-plugin-framework/types"
@@ -40,8 +38,7 @@ type securityRuleModel struct {
 }
 
 type securityGroupSpecModel struct {
-	Rules   []securityRuleModel `tfsdk:"rules"`
-	Sharing *SharingModel       `tfsdk:"sharing"`
+	Rules []securityRuleModel `tfsdk:"rules"`
 }
 
 type securityGroupResourceModel struct {
@@ -56,11 +53,9 @@ func (r *securityGroupResource) Metadata(_ context.Context, req resource.Metadat
 }
 
 func (r *securityGroupResource) Schema(_ context.Context, _ resource.SchemaRequest, resp *resource.SchemaResponse) {
-	sharing := SharingResourceAttribute()
-	sharing.PlanModifiers = []planmodifier.Object{objectplanmodifier.RequiresReplace()}
 	resp.Schema = schema.Schema{
 		MarkdownDescription: "A security group (`dev.envmgmt.io/v1` `SecurityGroup`): the set of rules that decides which traffic may reach the instances that use it. At project or workspace scope. " +
-			"The platform has no update for a security group: changing any argument deletes the group and creates it again, so detach it from instances first. " +
+			"Changing the rules updates the group in place, also while instances use it. Changing the name, project or workspace replaces it, so detach it from instances first. " +
 			"Name it from a VM, bare-metal machine or cluster with `security_group`.",
 		Attributes: map[string]schema.Attribute{
 			"id": schema.StringAttribute{
@@ -74,10 +69,7 @@ func (r *securityGroupResource) Schema(_ context.Context, _ resource.SchemaReque
 				Attributes: map[string]schema.Attribute{
 					"rules": schema.ListNestedAttribute{
 						Required:            true,
-						MarkdownDescription: "The access rules. Changing a rule, or adding or removing one, replaces the group. Listing the same rules in a different order changes nothing.",
-						PlanModifiers: []planmodifier.List{listplanmodifier.RequiresReplaceIf(rulesChanged,
-							"Replaces the group when a rule is added, removed or changed. A new order of the same rules does not.",
-							"Replaces the group when a rule is added, removed or changed. A new order of the same rules does not.")},
+						MarkdownDescription: "The access rules. Adding, removing or changing a rule updates the group in place, also while instances use it. Listing the same rules in a different order changes nothing.",
 						NestedObject: schema.NestedAttributeObject{
 							Attributes: map[string]schema.Attribute{
 								"source_cidr":      schema.StringAttribute{Required: true, MarkdownDescription: "Source address range, such as `0.0.0.0/0` or `10.0.0.0/8`."},
@@ -88,7 +80,6 @@ func (r *securityGroupResource) Schema(_ context.Context, _ resource.SchemaReque
 							},
 						},
 					},
-					"sharing": sharing,
 				},
 			},
 			"status": schema.SingleNestedAttribute{
@@ -128,8 +119,7 @@ func (r *securityGroupResource) Create(ctx context.Context, req resource.CreateR
 		TypeMeta: apiv1.TypeMeta{APIVersion: apiv1.APIVersion, Kind: apiv1.KindSecurityGroup},
 		Metadata: apiv1.ObjectMeta{Name: plan.Metadata.Name.ValueString(), Project: project, Workspace: workspace},
 		Spec: apiv1.SecurityGroupSpec{
-			Rules:   rulesToSDK(plan.Spec.Rules),
-			Sharing: sharingToSDK(ctx, plan.Spec.Sharing, &resp.Diagnostics),
+			Rules: rulesToSDK(plan.Spec.Rules),
 		},
 	}
 	if resp.Diagnostics.HasError() {
@@ -161,22 +151,41 @@ func (r *securityGroupResource) Read(ctx context.Context, req resource.ReadReque
 	resp.Diagnostics.Append(resp.State.Set(ctx, securityGroupModelFromServer(ctx, state, out, &resp.Diagnostics))...)
 }
 
-// Update is reached only when the same rules were listed in a new order: every real change forces a replacement.
-// The platform has nothing to change, so the new order is only recorded in the state.
+// Update applies changed rules to the group in place: the platform updates a group by name, also while instances use
+// it. The same rules listed in a new order change nothing on the platform and are only recorded in the state.
 func (r *securityGroupResource) Update(ctx context.Context, req resource.UpdateRequest, resp *resource.UpdateResponse) {
+	if r.pd == nil {
+		return
+	}
 	var plan, state securityGroupResourceModel
 	resp.Diagnostics.Append(decodePlan(ctx, req.Plan, &plan)...)
 	resp.Diagnostics.Append(decodeState(ctx, req.State, &state)...)
 	if resp.Diagnostics.HasError() {
 		return
 	}
-	if !sameRulesAnyOrder(plan.Spec.Rules, state.Spec.Rules) {
-		resp.Diagnostics.AddError("Security groups cannot be updated", "The platform has no update for a security group; change it by replacing it. This is a provider bug: the change should have planned a replacement.")
-		return
-	}
 	plan.ID = state.ID
 	plan.Status = state.Status
-	resp.Diagnostics.Append(resp.State.Set(ctx, plan)...)
+	if sameRulesAnyOrder(plan.Spec.Rules, state.Spec.Rules) {
+		resp.Diagnostics.Append(resp.State.Set(ctx, plan)...)
+		return
+	}
+	project, workspace := plan.Metadata.Project.ValueString(), stringOr(plan.Metadata.Workspace, "")
+	obj := &apiv1.SecurityGroup{
+		TypeMeta: apiv1.TypeMeta{APIVersion: apiv1.APIVersion, Kind: apiv1.KindSecurityGroup},
+		Metadata: apiv1.ObjectMeta{Name: plan.Metadata.Name.ValueString(), Project: project, Workspace: workspace},
+		Spec: apiv1.SecurityGroupSpec{
+			Rules: rulesToSDK(plan.Spec.Rules),
+		},
+	}
+	if resp.Diagnostics.HasError() {
+		return
+	}
+	out, err := r.groups(project, workspace).Update(ctx, obj, gpupaas.UpdateOptions{})
+	if err != nil {
+		handleAPIError(&resp.Diagnostics, err, "Update security group", nil)
+		return
+	}
+	resp.Diagnostics.Append(resp.State.Set(ctx, securityGroupModelFromServer(ctx, plan, out, &resp.Diagnostics))...)
 }
 
 func (r *securityGroupResource) Delete(ctx context.Context, req resource.DeleteRequest, resp *resource.DeleteResponse) {
@@ -241,21 +250,6 @@ func sameRule(cfg securityRuleModel, srv apiv1.Rule) bool {
 		return false
 	}
 	return !set(cfg.ApplicationPort) || cfg.ApplicationPort.ValueString() == srv.ApplicationPort
-}
-
-// rulesChanged is the replace condition of the rules: true when a rule was added, removed or changed. A list of
-// the same rules in another order is not a change (the platform has no order to keep).
-func rulesChanged(ctx context.Context, req planmodifier.ListRequest, resp *listplanmodifier.RequiresReplaceIfFuncResponse) {
-	if req.PlanValue.IsUnknown() || req.PlanValue.IsNull() || req.StateValue.IsNull() || req.StateValue.IsUnknown() {
-		resp.RequiresReplace = true
-		return
-	}
-	var plan, state []securityRuleModel
-	if req.PlanValue.ElementsAs(ctx, &plan, false).HasError() || req.StateValue.ElementsAs(ctx, &state, false).HasError() {
-		resp.RequiresReplace = true
-		return
-	}
-	resp.RequiresReplace = !sameRulesAnyOrder(plan, state)
 }
 
 // sameRulesAnyOrder reports whether a and b hold the same rules, each as many times, in any order.
@@ -334,11 +328,6 @@ func securityGroupModelFromServer(ctx context.Context, base securityGroupResourc
 		}
 	}
 	out.Spec.Rules = rules
-	if isDefaultSharing(srv.Spec.Sharing) && !sharingConfigured(base.Spec.Sharing) {
-		out.Spec.Sharing = nil
-	} else {
-		out.Spec.Sharing = sharingFromSDK(ctx, srv.Spec.Sharing, base.Spec.Sharing, diags)
-	}
 	out.Status = sshKeyStatusModel{Status: nullableString(srv.Status.Status), Reason: nullableString(srv.Status.Reason)}
 	return out
 }

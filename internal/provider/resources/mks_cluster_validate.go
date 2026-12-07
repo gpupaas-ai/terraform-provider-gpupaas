@@ -4,12 +4,14 @@ import (
 	"context"
 	"fmt"
 	"math"
+	"reflect"
 	"regexp"
 	"strconv"
 	"strings"
 
 	gpupaas "github.com/gpupaas-ai/gpupaas-go"
 	apiv1 "github.com/gpupaas-ai/gpupaas-go/apis/v1alpha1"
+	"github.com/hashicorp/terraform-plugin-framework/attr"
 	"github.com/hashicorp/terraform-plugin-framework/diag"
 	"github.com/hashicorp/terraform-plugin-framework/path"
 	"github.com/hashicorp/terraform-plugin-framework/resource"
@@ -44,6 +46,10 @@ func (r *mksClusterResource) ModifyPlan(ctx context.Context, req resource.Modify
 	if req.Plan.Raw.IsNull() || r.pd == nil {
 		return
 	}
+	keepStableOnUpdate(ctx, req, resp, clusterStableStatus...)
+	keepClusterStatusWhenNothingDeploys(ctx, req, resp)
+	clearRemovedMetadata(ctx, req, resp)
+	keepPoolVersions(ctx, req, resp)
 	var plan mksResourceModel
 	resp.Diagnostics.Append(decodePlanKeepingUnknowns(ctx, req.Plan, &plan)...)
 	var prior *mksResourceModel
@@ -76,42 +82,37 @@ func (r *mksClusterResource) ModifyPlan(ctx context.Context, req resource.Modify
 			return
 		}
 	}
+	var priorSpec *mksSpecModel
+	if prior != nil {
+		priorSpec = &prior.Spec
+	}
+	validateMKSPoolVersions(plan.Spec, priorSpec, &resp.Diagnostics)
+	if resp.Diagnostics.HasError() {
+		return
+	}
+	// The pools may be unknown until apply: do not judge a list that is not known yet.
+	if !planListPending(ctx, req.Plan, "spec", "worker_pools") {
+		validateMKSDedicated(plan, &resp.Diagnostics)
+	}
+	if resp.Diagnostics.HasError() {
+		return
+	}
 	if profile := r.readClusterProfile(ctx, plan.Metadata.Project.ValueString(), plan.Spec.ProfileName.ValueString()); profile != nil {
 		validateMKSAgainstProfileWithPrior(plan, prior, profile, &resp.Diagnostics)
-		// The pools may carry the login and are decoded as null when the list is only known after apply: do not
-		// judge access from a list that is not known yet.
-		if !planListPending(ctx, req.Plan, "spec", "worker_pools") {
-			validateMKSNodeAccess(plan, prior, profile, &resp.Diagnostics)
-		}
 		r.validateMKSBootDiskRanges(ctx, plan, prior, profile, &resp.Diagnostics)
 	}
 }
 
-// validateMKSNodeAccess requires a node password or an SSH key for a new cluster when the profile asks the user to
-// choose one (exposeSshKeyChoice) and has no default of its own. The platform installs one key per cluster, so the
-// control plane or any pool having one is enough. An existing cluster is not checked: its access was settled when it
-// was created, and the platform never returns the password.
-func validateMKSNodeAccess(plan mksResourceModel, prior *mksResourceModel, p *apiv1.MKSClusterProfile, diags *diag.Diagnostics) {
-	if prior != nil || !p.Spec.ExposeSSHKeyChoice || p.Spec.DefaultSSHKey != "" || p.Spec.DefaultUserPassword != "" {
-		return
-	}
+// validateMKSDedicated: a dedicated control plane runs no workloads, so a cluster that asks for one needs a worker pool.
+func validateMKSDedicated(plan mksResourceModel, diags *diag.Diagnostics) {
 	cp := plan.Spec.ControlPlane
-	if cp == nil || cp.Name.IsNull() {
-		return // the control plane is known only after apply: nothing to judge
-	}
-	has := func(key, password types.String) bool {
-		return key.IsUnknown() || password.IsUnknown() || set(key) || set(password)
-	}
-	if has(cp.SSHKey, cp.UserPassword) {
+	if cp == nil || cp.Dedicated.IsUnknown() || cp.Dedicated.IsNull() || !cp.Dedicated.ValueBool() {
 		return
 	}
-	for _, wp := range plan.Spec.WorkerPools {
-		if has(wp.SSHKey, wp.UserPassword) {
-			return
-		}
+	if len(plan.Spec.WorkerPools) == 0 {
+		diags.AddAttributeError(path.Root("spec").AtName("control_plane").AtName("dedicated"), "A dedicated control plane needs a worker pool",
+			"spec.control_plane.dedicated is true, so no workload runs on the control plane. Add at least one entry to spec.worker_pools, or set dedicated to false.")
 	}
-	diags.AddAttributeError(path.Root("spec").AtName("control_plane"), "Node access is required",
-		fmt.Sprintf("Profile %q asks you to choose how to log in to the nodes and has no default. Set ssh_key (the name of an SSH key) or user_password on the control plane or on a worker pool.", p.Metadata.Name))
 }
 
 // readVMProfile looks a VM SKU up in the cluster's project and then in the system catalog; nil when it cannot be
@@ -321,35 +322,12 @@ func inlineKey(v string) bool {
 	return strings.ContainsAny(v, " \t\r\n") || strings.HasPrefix(v, "-----BEGIN")
 }
 
-// validateMKSSSHKeys rejects an inline public key and warns about pools that name different keys: the platform
-// installs one key per cluster and uses the control plane's.
+// validateMKSSSHKeys rejects an inline public key on the control plane: ssh_key names an SSH key resource.
 func validateMKSSSHKeys(plan mksResourceModel, diags *diag.Diagnostics) {
-	root := path.Root("spec")
-	check := func(at path.Path, key types.String) {
-		if set(key) && inlineKey(key.ValueString()) {
-			diags.AddAttributeError(at.AtName("ssh_key"), "ssh_key must be the name of an SSH key",
-				"ssh_key takes the name of an SSH key resource of the workspace; inline public keys are not accepted. Create the key with gpupaas_ssh_key and reference its name.")
-		}
-	}
-	first := ""
-	if cp := plan.Spec.ControlPlane; cp != nil {
-		check(root.AtName("control_plane"), cp.SSHKey)
-		if set(cp.SSHKey) {
-			first = cp.SSHKey.ValueString()
-		}
-	}
-	for i, wp := range plan.Spec.WorkerPools {
-		at := root.AtName("worker_pools").AtListIndex(i)
-		check(at, wp.SSHKey)
-		if !set(wp.SSHKey) || inlineKey(wp.SSHKey.ValueString()) {
-			continue
-		}
-		if first == "" {
-			first = wp.SSHKey.ValueString()
-		} else if wp.SSHKey.ValueString() != first {
-			diags.AddAttributeWarning(at.AtName("ssh_key"), "Pools name different SSH keys",
-				fmt.Sprintf("The platform installs one SSH key per cluster, and the control plane's key wins: pool %q names %q but %q is used.", wp.Name.ValueString(), wp.SSHKey.ValueString(), first))
-		}
+	cp := plan.Spec.ControlPlane
+	if cp != nil && set(cp.SSHKey) && inlineKey(cp.SSHKey.ValueString()) {
+		diags.AddAttributeError(path.Root("spec").AtName("control_plane").AtName("ssh_key"), "ssh_key must be the name of an SSH key",
+			"ssh_key takes the name of an SSH key resource of the workspace; inline public keys are not accepted. Create the key with gpupaas_ssh_key and reference its name.")
 	}
 }
 
@@ -657,4 +635,41 @@ func validateMKSUpgrade(plan, state mksResourceModel, diags *diag.Diagnostics) {
 	diags.AddAttributeError(path.Root("spec").AtName("kubernetes_version"), "Version not available as an upgrade",
 		fmt.Sprintf("The cluster runs %s and the platform offers an upgrade to %s only (one minor version at a time, no downgrade); got %q.",
 			firstNonEmpty(state.Status.KubernetesVersion.ValueString(), have.ValueString()), strings.Join(targets, ", "), want.ValueString()))
+}
+
+// clusterUnchangedStatus are the status attributes that stay as they are when an edit does not touch what runs on the
+// cluster: its version, the node count, the nodes and the versions it can move to. The phase, status, reason and
+// action are left unknown, because the platform reconciles the nodes after a metadata change.
+var clusterUnchangedStatus = []string{"kubernetes_version", "node_count", "nodes", "available_kubernetes_versions"}
+
+// keepClusterStatusWhenNothingDeploys keeps clusterUnchangedStatus at the state values when the planned spec equals
+// the state apart from the tags: a tags or timeouts edit deploys nothing, so listing the version and every node as
+// "known after apply" is noise.
+func keepClusterStatusWhenNothingDeploys(ctx context.Context, req resource.ModifyPlanRequest, resp *resource.ModifyPlanResponse) {
+	if req.State.Raw.IsNull() || req.Plan.Raw.IsNull() || len(resp.RequiresReplace) > 0 {
+		return
+	}
+	var plan, state mksResourceModel
+	if decodePlanKeepingUnknowns(ctx, resp.Plan, &plan).HasError() || decodeState(ctx, req.State, &state).HasError() {
+		return
+	}
+	plan.Spec.Tags = state.Spec.Tags
+	if !reflect.DeepEqual(canonSpec(plan.Spec), canonSpec(state.Spec)) || redeployRequested(plan.RedeployTrigger, state.RedeployTrigger) {
+		return
+	}
+	var status types.Object
+	if resp.Plan.GetAttribute(ctx, path.Root("status"), &status).HasError() || status.IsUnknown() || status.IsNull() {
+		return
+	}
+	for _, name := range clusterUnchangedStatus {
+		p := path.Root("status").AtName(name)
+		var planned, prior attr.Value
+		if resp.Plan.GetAttribute(ctx, p, &planned).HasError() || planned == nil || !planned.IsUnknown() {
+			continue
+		}
+		if req.State.GetAttribute(ctx, p, &prior).HasError() || prior == nil || prior.IsNull() || prior.IsUnknown() {
+			continue
+		}
+		resp.Diagnostics.Append(resp.Plan.SetAttribute(ctx, p, prior)...)
+	}
 }

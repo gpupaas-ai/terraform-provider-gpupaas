@@ -68,6 +68,9 @@ func (r *bareMetalResource) ModifyPlan(ctx context.Context, req resource.ModifyP
 	if req.Plan.Raw.IsNull() || r.pd == nil {
 		return
 	}
+	keepStableOnUpdate(ctx, req, resp, bmStableStatus...)
+	keepPublicIPWhenUnchanged(ctx, req, resp)
+	clearRemovedMetadata(ctx, req, resp)
 	var plan bareMetalResourceModel
 	resp.Diagnostics.Append(decodePlan(ctx, req.Plan, &plan)...)
 	if resp.Diagnostics.HasError() {
@@ -82,12 +85,12 @@ func (r *bareMetalResource) ModifyPlan(ctx context.Context, req resource.ModifyP
 		}
 		prior = &state.Spec
 	}
-	var sshKey, password types.String
+	var sshKey types.String
 	resp.Diagnostics.Append(req.Plan.GetAttribute(ctx, path.Root("spec").AtName("ssh_key"), &sshKey)...)
-	resp.Diagnostics.Append(req.Plan.GetAttribute(ctx, path.Root("spec").AtName("user_password"), &password)...)
-	if prior == nil && !set(sshKey) && !set(password) && !planCredentialPending(ctx, req.Plan, "ssh_key", "user_password") {
-		resp.Diagnostics.AddAttributeError(path.Root("spec"), "No way to log in",
-			"Set spec.ssh_key, spec.user_password, or both: the platform needs at least one to create the machine.")
+	if prior == nil && !set(sshKey) && !planCredentialPending(ctx, req.Plan, "ssh_key") {
+		resp.Diagnostics.AddAttributeError(path.Root("spec"), "Missing authentication method",
+			"spec.ssh_key is not set. A bare-metal instance needs an SSH key to be able to log in, so the platform cannot create it without one. "+
+				"Set spec.ssh_key to the name of an SSH key of the workspace, for example ssh_key = \"my-key\" (create one with gpupaas_ssh_key).")
 	}
 	if profile := r.readBmProfile(ctx, plan.Metadata.Project.ValueString(), plan.Spec.Type.ValueString()); profile != nil {
 		validateBareMetalAgainstProfile(plan.Spec, prior, profile, &resp.Diagnostics)

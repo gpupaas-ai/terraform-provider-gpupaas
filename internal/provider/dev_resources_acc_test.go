@@ -124,11 +124,19 @@ data "gpupaas_workspace" "w" {
 			{
 				Config: cfg,
 				Check: resource.ComposeAggregateTestCheckFunc(
-					// an unset display name defaults to the name on the platform
-					resource.TestCheckResourceAttr(wsAddr, "metadata.display_name", "plain"),
+					// An unset display name is not planned as "(known after apply)" (RC-57967), so the apply stores
+					// none; the platform defaults it to the name, which the next refresh reads (below) and the data
+					// source reads at once.
+					resource.TestCheckNoResourceAttr(wsAddr, "metadata.display_name"),
 					resource.TestCheckResourceAttr("data.gpupaas_workspace.w", "id", "system-catalog/plain"),
 					resource.TestCheckResourceAttr("data.gpupaas_workspace.w", "metadata.display_name", "plain"),
 				),
+			},
+			{
+				// The refresh brings in what the platform defaulted, and the plan stays empty.
+				Config:           cfg,
+				ConfigPlanChecks: resource.ConfigPlanChecks{PreApply: []plancheck.PlanCheck{plancheck.ExpectEmptyPlan()}},
+				Check:            resource.TestCheckResourceAttr(wsAddr, "metadata.display_name", "plain"),
 			},
 			{Config: cfg, PlanOnly: true},
 		},
@@ -165,7 +173,18 @@ resource "gpupaas_workspace" "w" {
 }
 `
 
-func TestAccSshKey_lifecycleAndReplace(t *testing.T) {
+// countDevRequests counts the requests the mock received whose "METHOD path" contains want.
+func countDevRequests(srv *devapi.Server, want string) int {
+	n := 0
+	for _, r := range srv.Requests() {
+		if strings.Contains(r, want) {
+			n++
+		}
+	}
+	return n
+}
+
+func TestAccSshKey_lifecycleAndUpdate(t *testing.T) {
 	srv := newDevMock(t)
 	const otherKey = "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIExampleKeyMaterialTwo tf@example"
 	resource.Test(t, resource.TestCase{
@@ -198,17 +217,23 @@ func TestAccSshKey_lifecycleAndReplace(t *testing.T) {
 			},
 			{Config: keyConfig(srv.URL, wsOnly, testPublicKey), PlanOnly: true},
 			{
-				// the platform cannot update a key: a new key text replaces it
+				// a new key text is an update in place: the key is not deleted (it fails while instances use it)
 				Config: keyConfig(srv.URL, wsOnly, otherKey),
 				ConfigPlanChecks: resource.ConfigPlanChecks{
-					PreApply: []plancheck.PlanCheck{plancheck.ExpectResourceAction(keyAddr, plancheck.ResourceActionDestroyBeforeCreate)},
+					PreApply: []plancheck.PlanCheck{plancheck.ExpectResourceAction(keyAddr, plancheck.ResourceActionUpdate)},
 				},
-				Check: func(_ *terraform.State) error {
-					if k := srv.SshKey(testProject, "team-a", "admin-key"); k == nil || k.Spec.PublicKey != otherKey {
-						return fmt.Errorf("the replacement did not reach the platform: %+v", k)
-					}
-					return nil
-				},
+				Check: resource.ComposeAggregateTestCheckFunc(
+					resource.TestCheckResourceAttr(keyAddr, "spec.public_key", otherKey),
+					func(_ *terraform.State) error {
+						if k := srv.SshKey(testProject, "team-a", "admin-key"); k == nil || k.Spec.PublicKey != otherKey {
+							return fmt.Errorf("the update did not reach the platform: %+v", k)
+						}
+						if n := countDevRequests(srv, "DELETE "); n != 0 {
+							return fmt.Errorf("%d DELETE requests: the key was deleted to change its public key", n)
+						}
+						return nil
+					},
+				),
 			},
 			{
 				ResourceName:      keyAddr,
@@ -274,7 +299,7 @@ const (
 	ruleHTTPS = `{ source_cidr = "10.0.0.0/8", application = "https", application_port = "443", protocol = "tcp", action = "allow" }`
 )
 
-func TestAccSecurityGroup_lifecycleAndReplace(t *testing.T) {
+func TestAccSecurityGroup_lifecycleAndUpdate(t *testing.T) {
 	srv := newDevMock(t)
 	resource.Test(t, resource.TestCase{
 		ProtoV6ProviderFactories: protoFactories(),
@@ -307,14 +332,17 @@ func TestAccSecurityGroup_lifecycleAndReplace(t *testing.T) {
 			},
 			{Config: sgConfig(srv.URL, ruleSSH+", "+ruleHTTPS), PlanOnly: true},
 			{
-				// the platform cannot update a group: other rules replace it
+				// other rules are an update in place: the group is not deleted (it fails while instances use it)
 				Config: sgConfig(srv.URL, ruleSSH),
 				ConfigPlanChecks: resource.ConfigPlanChecks{
-					PreApply: []plancheck.PlanCheck{plancheck.ExpectResourceAction(sgAddr, plancheck.ResourceActionDestroyBeforeCreate)},
+					PreApply: []plancheck.PlanCheck{plancheck.ExpectResourceAction(sgAddr, plancheck.ResourceActionUpdate)},
 				},
 				Check: func(_ *terraform.State) error {
 					if g := srv.SecurityGroup(testProject, "team-a", "web"); g == nil || len(g.Spec.Rules) != 1 {
-						return fmt.Errorf("the replacement did not reach the platform: %+v", g)
+						return fmt.Errorf("the update did not reach the platform: %+v", g)
+					}
+					if n := countDevRequests(srv, "DELETE "); n != 0 {
+						return fmt.Errorf("%d DELETE requests: the group was deleted to change its rules", n)
 					}
 					return nil
 				},
@@ -426,9 +454,16 @@ func TestAccSecurityGroup_reorderedRulesDoNotReplaceTheGroup(t *testing.T) {
 			},
 			{Config: sgConfig(srv.URL, ruleHTTPS+", "+ruleSSH), PlanOnly: true},
 			{
+				// a real change is an update too, and the group is never re-created
 				Config: sgConfig(srv.URL, ruleHTTPS),
 				ConfigPlanChecks: resource.ConfigPlanChecks{
-					PreApply: []plancheck.PlanCheck{plancheck.ExpectResourceAction(sgAddr, plancheck.ResourceActionDestroyBeforeCreate)},
+					PreApply: []plancheck.PlanCheck{plancheck.ExpectResourceAction(sgAddr, plancheck.ResourceActionUpdate)},
+				},
+				Check: func(_ *terraform.State) error {
+					if n := countDevRequests(srv, "DELETE "); n != 0 {
+						return fmt.Errorf("%d DELETE requests: the group was deleted to change its rules", n)
+					}
+					return nil
 				},
 			},
 		},

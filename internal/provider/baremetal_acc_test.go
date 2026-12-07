@@ -3,6 +3,7 @@ package provider_test
 import (
 	"context"
 	"fmt"
+	"regexp"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -13,6 +14,7 @@ import (
 	"github.com/gpupaas-ai/gpupaas-go/clientset"
 	"github.com/gpupaas-ai/gpupaas-go/mock/bmapi"
 	"github.com/hashicorp/terraform-plugin-testing/helper/resource"
+	"github.com/hashicorp/terraform-plugin-testing/plancheck"
 	"github.com/hashicorp/terraform-plugin-testing/terraform"
 
 	"github.com/gpupaas-ai/terraform-provider-gpupaas/internal/provider/resources"
@@ -194,8 +196,6 @@ func TestAccBareMetal_lifecycle(t *testing.T) {
 					resource.TestCheckResourceAttr(bmAddr, "spec.assign_public_ip", "false"),
 					resource.TestCheckResourceAttr(bmAddr, "spec.contract_term", "0"),
 					resource.TestCheckResourceAttrSet(bmAddr, "spec.compute_instance_id"),
-					// The platform's default sharing is not shown as a change.
-					resource.TestCheckNoResourceAttr(bmAddr, "spec.sharing.share_mode"),
 					func(s *terraform.State) error {
 						firstInstance = s.RootModule().Resources[bmAddr].Primary.Attributes["spec.compute_instance_id"]
 						return nil
@@ -325,6 +325,66 @@ func TestAccBareMetal_lifecycle(t *testing.T) {
 	})
 }
 
+// A machine cannot be moved to another datacenter, so the plan says replace instead of promising an in-place update
+// that the platform refuses during the apply.
+func TestAccBareMetal_changingTheDatacenterReplacesTheMachine(t *testing.T) {
+	srv, _ := newBMMock(t, bmapi.Options{})
+	cfg := func(dc string) string {
+		return strings.Replace(bmConfig(srv.URL, `    datacenter = "`+dc+`"`, ""), `type    = "bm-l40s"`, `type    = "bm-noip"`, 1)
+	}
+	resource.Test(t, resource.TestCase{
+		ProtoV6ProviderFactories: protoFactories(),
+		CheckDestroy:             checkBMGone(srv),
+		Steps: []resource.TestStep{
+			{Config: cfg("dc1"), Check: resource.TestCheckResourceAttr(bmAddr, "spec.datacenter", "dc1")},
+			{Config: cfg("dc1"), PlanOnly: true}, // the same value: nothing to do
+			{
+				Config: cfg("dc2"),
+				ConfigPlanChecks: resource.ConfigPlanChecks{
+					PreApply: []plancheck.PlanCheck{plancheck.ExpectResourceAction(bmAddr, plancheck.ResourceActionDestroyBeforeCreate)},
+				},
+				Check: resource.ComposeAggregateTestCheckFunc(
+					resource.TestCheckResourceAttr(bmAddr, "spec.datacenter", "dc2"),
+					func(_ *terraform.State) error {
+						if n := countBM(srv, "DELETE "); n != 1 {
+							return fmt.Errorf("%d deletes after a datacenter change, want 1", n)
+						}
+						return nil
+					},
+				),
+			},
+		},
+	})
+}
+
+// The platform installs the SSH key when the machine is created and cannot change it (RC-58081).
+func TestAccBareMetal_namingAnotherSSHKeyReplacesTheMachine(t *testing.T) {
+	srv, _ := newBMMock(t, bmapi.Options{SSHKeys: []string{"mine", "other"}})
+	resource.Test(t, resource.TestCase{
+		ProtoV6ProviderFactories: protoFactories(),
+		CheckDestroy:             checkBMGone(srv),
+		Steps: []resource.TestStep{
+			{Config: bmConfig(srv.URL, "", ""), Check: resource.TestCheckResourceAttr(bmAddr, "spec.ssh_key", "mine")},
+			{Config: bmConfig(srv.URL, "", ""), PlanOnly: true},
+			{
+				Config: strings.Replace(bmConfig(srv.URL, "", ""), `ssh_key = "mine"`, `ssh_key = "other"`, 1),
+				ConfigPlanChecks: resource.ConfigPlanChecks{
+					PreApply: []plancheck.PlanCheck{plancheck.ExpectResourceAction(bmAddr, plancheck.ResourceActionDestroyBeforeCreate)},
+				},
+				Check: resource.ComposeAggregateTestCheckFunc(
+					resource.TestCheckResourceAttr(bmAddr, "spec.ssh_key", "other"),
+					func(_ *terraform.State) error {
+						if n := countBM(srv, "DELETE "); n != 1 {
+							return fmt.Errorf("%d deletes after another key, want 1", n)
+						}
+						return nil
+					},
+				),
+			},
+		},
+	})
+}
+
 func TestAccBareMetal_changingTheImageReplacesTheMachine(t *testing.T) {
 	srv, _ := newBMMock(t, bmapi.Options{})
 	var first string
@@ -390,52 +450,25 @@ func TestAccBareMetal_clientSideSettingsDoNotReapplyTheMachine(t *testing.T) {
 	})
 }
 
-func TestAccBareMetal_passwordIsWriteOnly(t *testing.T) {
+// There is no password attribute: an SSH key is the way to log in.
+func TestAccBareMetal_passwordIsNotAnArgument(t *testing.T) {
 	srv, _ := newBMMock(t, bmapi.Options{})
-	cfg := func(password string) string {
-		return providerBlock(srv.URL) + fmt.Sprintf(`
+	resource.Test(t, resource.TestCase{
+		ProtoV6ProviderFactories: protoFactories(),
+		Steps: []resource.TestStep{{
+			Config: providerBlock(srv.URL) + fmt.Sprintf(`
 resource "gpupaas_bare_metal_instance" "b" {
   metadata = { name = "b1", project = %q, workspace = %q }
   spec = {
     type          = "bm-l40s"
     image         = "ubuntu-22"
-    user_password = %q
+    user_password = "secret"
   }
 }
-`, testProject, bmWorkspace, password)
-	}
-	rawPassword := func(want string) resource.TestCheckFunc {
-		return func(_ *terraform.State) error {
-			sp := srv.RawSpec(testProject, bmWorkspace, "b1")
-			if sp == nil {
-				return fmt.Errorf("bare metal b1 does not exist on the API")
-			}
-			if sp.UserPassword != want {
-				return fmt.Errorf("password on the API differs from the configured one")
-			}
-			return nil
-		}
-	}
-	resource.Test(t, resource.TestCase{
-		ProtoV6ProviderFactories: protoFactories(),
-		CheckDestroy:             checkBMGone(srv),
-		Steps: []resource.TestStep{
-			{
-				// A password is enough to log in; no key is needed. The API never returns it, and
-				// the plan after apply must still be empty.
-				Config: cfg("first-secret"),
-				Check: resource.ComposeAggregateTestCheckFunc(
-					rawPassword("first-secret"),
-					resource.TestCheckResourceAttr(bmAddr, "spec.user_password", "first-secret"),
-					resource.TestCheckNoResourceAttr(bmAddr, "spec.ssh_key"),
-				),
-			},
-			{
-				// Changing it is sent to the API.
-				Config: cfg("second-secret"),
-				Check:  rawPassword("second-secret"),
-			},
-		},
+`, testProject, bmWorkspace),
+			PlanOnly:    true,
+			ExpectError: regexp.MustCompile(`(?s)Unsupported attribute|Invalid Attribute|user_password`),
+		}},
 	})
 }
 
@@ -485,7 +518,7 @@ func TestAccBareMetal_planTimeValidation(t *testing.T) {
 		{"datacenter typo", noip(`    datacenter = "dc3"`), `Did you mean "dc`},
 		{"public ip", noip("    assign_public_ip = true"), `does not assign public IPs`},
 		{"contract term", bmConfig(srv.URL, "    contract_term = 7", ""), `offers these contract terms (months): 12, 36; got 7`},
-		{"no way to log in", strings.Replace(bmConfig(srv.URL, "", ""), `ssh_key = "mine"`, "", 1), `Set spec.ssh_key, spec.user_password, or both`},
+		{"no way to log in", strings.Replace(bmConfig(srv.URL, "", ""), `ssh_key = "mine"`, "", 1), `Missing authentication method`},
 		{"desired action", bmConfig(srv.URL, "", `  desired_action = "explode"`), `value must be one of`},
 	}
 	var steps []resource.TestStep
@@ -512,8 +545,8 @@ func TestAccBareMetal_skuWithoutAgentIsOnlyAWarning(t *testing.T) {
 	})
 }
 
-func TestAccBareMetal_provisionFailureShowsTheWorkflowCauseAndIsCleanedUp(t *testing.T) {
-	// The instance only says "due to an internal error"; the cause is on the compute instance behind it.
+func TestAccBareMetal_provisionFailureShowsOnlyThePlatformReasonAndIsCleanedUp(t *testing.T) {
+	// The instance only says "due to an internal error"; the workflow cause on the compute instance behind it is internal and not shown (RC-58063).
 	srv, _ := newBMMock(t, bmapi.Options{})
 	srv.FailProvision = func(string) string { return "x" }
 	srv.FailureCause = func(string) string { return "no healthy agents found. assigned agents: agent-a" }
@@ -525,7 +558,7 @@ func TestAccBareMetal_provisionFailureShowsTheWorkflowCauseAndIsCleanedUp(t *tes
 			ExpectError: errRe(`due to an internal error`),
 		}, {
 			Config:      bmConfig(srv.URL, "", ""),
-			ExpectError: errRe(`no healthy agents found. assigned agents: agent-a`),
+			ExpectError: errRe(`due to an internal error`),
 		}},
 	})
 }
@@ -650,9 +683,9 @@ data "gpupaas_bare_metal_sku" "p" {
 	})
 }
 
-func TestAccBareMetal_provisionFailureShowsTheMachinesOwnDetailWhenTheComputeInstanceIsGone(t *testing.T) {
-	// After a teardown the compute instance behind a machine can be gone, while the failed record
-	// still names the cause in status.reasonDetail.
+func TestAccBareMetal_provisionFailureDoesNotShowTheMachinesReasonDetail(t *testing.T) {
+	// The failed record names a cause in status.reasonDetail. It is internal and not shown (RC-58063): the error
+	// carries the platform's reason only.
 	srv, _ := newBMMock(t, bmapi.Options{})
 	srv.FailProvision = func(string) string { return "x" }
 	srv.ReasonDetail = func(string) string { return "node-provision: Bond configuration failed (exit=124)." }
@@ -661,7 +694,7 @@ func TestAccBareMetal_provisionFailureShowsTheMachinesOwnDetailWhenTheComputeIns
 		CheckDestroy:             checkBMGone(srv),
 		Steps: []resource.TestStep{{
 			Config:      bmConfig(srv.URL, "", ""),
-			ExpectError: errRe(`Bond configuration failed (exit=124).`),
+			ExpectError: errRe(`Bare metal provisioning failed`),
 		}},
 	})
 }

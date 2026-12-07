@@ -98,15 +98,14 @@ type storageResource struct {
 }
 
 type storageSpecModel struct {
-	Type                      types.String  `tfsdk:"type"`
-	Size                      types.String  `tfsdk:"size"`
-	Datacenter                types.String  `tfsdk:"datacenter"`
-	StorageType               types.String  `tfsdk:"storage_type"`
-	AccessPolicy              types.String  `tfsdk:"access_policy"`
-	ContractTerm              types.String  `tfsdk:"contract_term"`
-	EnableEncryptionAtRest    types.Bool    `tfsdk:"enable_encryption_at_rest"`
-	EnableEncryptionInTransit types.Bool    `tfsdk:"enable_encryption_in_transit"`
-	Sharing                   *SharingModel `tfsdk:"sharing"`
+	Type                      types.String `tfsdk:"type"`
+	Size                      types.String `tfsdk:"size"`
+	Datacenter                types.String `tfsdk:"datacenter"`
+	StorageType               types.String `tfsdk:"storage_type"`
+	AccessPolicy              types.String `tfsdk:"access_policy"`
+	ContractTerm              types.String `tfsdk:"contract_term"`
+	EnableEncryptionAtRest    types.Bool   `tfsdk:"enable_encryption_at_rest"`
+	EnableEncryptionInTransit types.Bool   `tfsdk:"enable_encryption_in_transit"`
 }
 
 type storageStatusModel struct {
@@ -147,7 +146,7 @@ func (r *storageResource) Schema(_ context.Context, _ resource.SchemaRequest, re
 			"at project or workspace scope. " + r.kind.attach +
 			"Provisioning, a size change and deletion run asynchronously; the resource waits for them. " +
 			"The profile, datacenter, storage type, contract term and encryption settings are fixed at creation: changing one replaces the volume and its data. " +
-			"`size`, `access_policy` and `sharing` are applied to the existing volume.",
+			"`size` and `access_policy` are applied to the existing volume.",
 		Attributes: map[string]schema.Attribute{
 			"id": schema.StringAttribute{
 				Computed:            true,
@@ -199,7 +198,6 @@ func (r *storageResource) Schema(_ context.Context, _ resource.SchemaRequest, re
 						MarkdownDescription: "Encrypt the data in transit. Unset leaves it to the profile. Changing it replaces the volume.",
 						PlanModifiers:       replaceBool(),
 					},
-					"sharing": SharingResourceAttribute(),
 				},
 			},
 			"timeouts": schema.SingleNestedAttribute{
@@ -395,8 +393,8 @@ func (r *storageResource) Update(ctx context.Context, req resource.UpdateRequest
 	if resp.Diagnostics.HasError() {
 		return
 	}
-	// A removed sharing block means private. Sending nothing may leave the platform's sharing in place, so say "None"
-	// explicitly. This is an update-only default: Create sends no sharing for a volume that has none.
+	// Volumes are not shared. Sending nothing may leave a sharing someone set elsewhere in place, so say "None"
+	// explicitly. This is an update-only default: Create sends no sharing.
 	if obj.Spec.Sharing == nil {
 		obj.Spec.Sharing = &apiv1.DevSharingSpec{ShareMode: "None"}
 	}
@@ -575,7 +573,6 @@ func buildStorage(ctx context.Context, plan storageResourceModel, diags *diag.Di
 			ContractTerm:              stringOr(plan.Spec.ContractTerm, ""),
 			EnableEncryptionAtRest:    wireBool(plan.Spec.EnableEncryptionAtRest),
 			EnableEncryptionInTransit: wireBool(plan.Spec.EnableEncryptionInTransit),
-			Sharing:                   sharingToSDK(ctx, plan.Spec.Sharing, diags),
 		},
 	}
 }
@@ -740,11 +737,6 @@ func storageModelFromServer(ctx context.Context, base storageResourceModel, srv 
 		ContractTerm:              keepIfAbsent(base.Spec.ContractTerm, srv.Spec.ContractTerm),
 		EnableEncryptionAtRest:    keepBoolIfAbsent(base.Spec.EnableEncryptionAtRest, srv.Spec.EnableEncryptionAtRest),
 		EnableEncryptionInTransit: keepBoolIfAbsent(base.Spec.EnableEncryptionInTransit, srv.Spec.EnableEncryptionInTransit),
-	}
-	if isDefaultSharing(srv.Spec.Sharing) && !sharingConfigured(base.Spec.Sharing) {
-		out.Spec.Sharing = nil
-	} else {
-		out.Spec.Sharing = sharingFromSDK(ctx, srv.Spec.Sharing, base.Spec.Sharing, diags)
 	}
 	out.Status = storageStatusFromServer(srv)
 	return out

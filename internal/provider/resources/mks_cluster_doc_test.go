@@ -119,96 +119,6 @@ func TestSSHKeyMustBeTheNameOfAKey(t *testing.T) {
 	}
 }
 
-func TestPoolsNamingDifferentSSHKeysWarnThatTheControlPlanesWins(t *testing.T) {
-	plan := plannedModel()
-	plan.Spec.ControlPlane.SSHKey = str("cp-key")
-	plan.Spec.WorkerPools = []mksWorkerPoolModel{
-		{Name: str("a"), SSHKey: str("cp-key"), NodeCount: types.Int64Value(1), ScalingMode: str("manual")},
-		{Name: str("b"), SSHKey: str("other"), NodeCount: types.Int64Value(1), ScalingMode: str("manual")},
-		{Name: str("c"), NodeCount: types.Int64Value(1), ScalingMode: str("manual")},
-	}
-	var d diag.Diagnostics
-	validateMKSShape(plan, &d)
-	if d.HasError() {
-		t.Fatalf("errors: %s", diagText(d, true))
-	}
-	got := diagText(d, false)
-	if !strings.Contains(got, `pool "b"`) || !strings.Contains(got, `"cp-key" is used`) || strings.Contains(got, `pool "a"`) || strings.Contains(got, `pool "c"`) {
-		t.Errorf("warnings: %q", got)
-	}
-	// Without a control-plane key the first pool's key is the cluster's.
-	plan.Spec.ControlPlane.SSHKey = types.StringNull()
-	d = nil
-	validateMKSShape(plan, &d)
-	if got := diagText(d, false); !strings.Contains(got, `pool "b"`) || !strings.Contains(got, `"cp-key" is used`) {
-		t.Errorf("warnings without a control-plane key: %q", got)
-	}
-}
-
-func asksForNodeAccess() *apiv1.MKSClusterProfile {
-	return &apiv1.MKSClusterProfile{Metadata: apiv1.ObjectMeta{Name: "prof"}, Spec: apiv1.MKSClusterProfileSpec{ExposeSSHKeyChoice: true}}
-}
-
-func nodeAccessErrors(plan mksResourceModel, prior *mksResourceModel, p *apiv1.MKSClusterProfile) string {
-	var d diag.Diagnostics
-	validateMKSNodeAccess(plan, prior, p, &d)
-	return diagText(d, true)
-}
-
-func TestANewClusterNeedsNodeAccessWhenTheProfileAsksForIt(t *testing.T) {
-	plan := plannedModel()
-	got := nodeAccessErrors(plan, nil, asksForNodeAccess())
-	if strings.Count(got, "Node access is required") != 1 || !strings.Contains(got, "control plane or on a worker pool") {
-		t.Fatalf("create without access: %q", got)
-	}
-	// The platform installs one key per cluster: a password or a key on the control plane, or on any pool, is enough.
-	cp := plannedModel()
-	cp.Spec.ControlPlane.UserPassword = str("pw")
-	if got := nodeAccessErrors(cp, nil, asksForNodeAccess()); got != "" {
-		t.Errorf("password on the control plane: %q", got)
-	}
-	pool := plannedModel()
-	pool.Spec.WorkerPools[0].SSHKey = str("mine")
-	if got := nodeAccessErrors(pool, nil, asksForNodeAccess()); got != "" {
-		t.Errorf("key on a pool: %q", got)
-	}
-	// A value known only after apply is not judged, nor is a control plane that is unknown as a whole.
-	unknown := plannedModel()
-	unknown.Spec.ControlPlane.SSHKey = types.StringUnknown()
-	if got := nodeAccessErrors(unknown, nil, asksForNodeAccess()); got != "" {
-		t.Errorf("unknown access: %q", got)
-	}
-	whole := plannedModel()
-	whole.Spec.ControlPlane = &mksControlPlaneModel{} // what an unknown object decodes to
-	if got := nodeAccessErrors(whole, nil, asksForNodeAccess()); got != "" {
-		t.Errorf("unknown control plane: %q", got)
-	}
-}
-
-func TestNodeAccessIsOnlyCheckedWhereTheProfileHasNoDefault(t *testing.T) {
-	plan := plannedModel()
-	for name, p := range map[string]*apiv1.MKSClusterProfile{
-		"does not ask":     {Spec: apiv1.MKSClusterProfileSpec{}},
-		"default key":      {Spec: apiv1.MKSClusterProfileSpec{ExposeSSHKeyChoice: true, DefaultSSHKey: "mine"}},
-		"default password": {Spec: apiv1.MKSClusterProfileSpec{ExposeSSHKeyChoice: true, DefaultUserPassword: "******"}},
-	} {
-		if got := nodeAccessErrors(plan, nil, p); got != "" {
-			t.Errorf("profile that %s: %q", name, got)
-		}
-	}
-}
-
-// An existing cluster settled its access when it was created, and the platform never returns the password: neither
-// an update nor a new pool is held to it.
-func TestAnExistingClusterIsNotCheckedForNodeAccess(t *testing.T) {
-	state := plannedModel()
-	plan := plannedModel()
-	plan.Spec.WorkerPools = append(plan.Spec.WorkerPools, mksWorkerPoolModel{Name: str("new"), NodeCount: types.Int64Value(1), ScalingMode: str("manual")})
-	if got := nodeAccessErrors(plan, &state, asksForNodeAccess()); got != "" {
-		t.Fatalf("update with a new pool: %q", got)
-	}
-}
-
 func TestBootDiskRangeProblem(t *testing.T) {
 	bd := &apiv1.VMBootDisk{MinSize: "50", MaxSize: "500", Increment: "10", Unit: "GB"}
 	for _, tc := range []struct {
@@ -608,7 +518,7 @@ func modifyPlan(t *testing.T, plan mksResourceModel, state *mksResourceModel) di
 		return st.Raw
 	}
 	req := resource.ModifyPlanRequest{Plan: tfsdk.Plan{Schema: sch.Schema, Raw: raw(&plan)}, State: tfsdk.State{Schema: sch.Schema, Raw: raw(state)}}
-	var resp resource.ModifyPlanResponse
+	resp := resource.ModifyPlanResponse{Plan: req.Plan} // the framework starts the response from the request plan
 	r.ModifyPlan(ctx, req, &resp)
 	return resp.Diagnostics
 }
