@@ -243,9 +243,8 @@ func (t *bareMetalTimeoutsModel) get(kind string, def time.Duration, diags *diag
 	return d
 }
 
-// addBareMetalFailure turns a failed run into a Terraform error with the status and the reason,
-// plus the workflow error and log excerpt of the compute instance behind the machine: the
-// machine's own reason is generic ("due to an internal error").
+// addBareMetalFailure turns a failed run into a Terraform error with the status and the platform's reason. The
+// workflow errors and logs behind the machine are internal and are not shown (RC-58063).
 func (r *bareMetalResource) addBareMetalFailure(ctx context.Context, diags *diag.Diagnostics, summary, project, workspace, name string, err error) {
 	var failed *typed.BareMetalFailedError
 	if !errors.As(err, &failed) {
@@ -253,13 +252,7 @@ func (r *bareMetalResource) addBareMetalFailure(ctx context.Context, diags *diag
 		return
 	}
 	msg := fmt.Sprintf("Status %q after %q: %s", failed.Phase, failed.Action, failed.Reason)
-	details := hiddenInstanceFailure(ctx, hiddenInstances(r.pd, project, workspace), name, failed.Reason)
-	if details == "" && failed.BareMetal != nil && failed.BareMetal.Status.ReasonDetail != "" {
-		// The compute instance behind the machine is gone or unreadable (after a teardown, for
-		// example): the machine's own detail still names the cause.
-		details = "\n\nWorkflow details:\n  " + truncate(failed.BareMetal.Status.ReasonDetail, 700)
-	}
-	diags.AddError(summary, msg+details)
+	diags.AddError(summary, msg)
 }
 
 // bareMetalSettled is the wait predicate for an update: the machine is up or down, not mid-change.

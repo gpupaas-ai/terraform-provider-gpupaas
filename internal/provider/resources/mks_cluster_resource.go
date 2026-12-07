@@ -340,20 +340,15 @@ func (t *mksTimeoutsModel) get(kind string, def time.Duration, diags *diag.Diagn
 	return d
 }
 
-// addMKSFailure turns a failed run into a Terraform error with the status and the reason. The
-// cluster's own reason is generic ("a node failed to provision"), so for a failed provision or
-// update the real cause is taken from the failed node instances.
+// addMKSFailure turns a failed run into a Terraform error with the status and the platform's reason. The workflow
+// errors and logs behind the cluster are internal and are not shown (RC-58063).
 func (r *mksClusterResource) addMKSFailure(ctx context.Context, diags *diag.Diagnostics, summary, project, workspace, cluster string, err error) {
 	var failed *typed.MKSClusterFailedError
 	if !errors.As(err, &failed) {
 		diags.AddError(summary, err.Error())
 		return
 	}
-	var b strings.Builder
-	fmt.Fprintf(&b, "Status %q after %q: %s", failed.Phase, failed.Action, failed.Reason)
-	// A failed update can leave the cluster RUNNING, so the causes are listed for any failure.
-	b.WriteString(r.nodeFailureDetails(ctx, project, workspace, cluster))
-	diags.AddError(summary, b.String())
+	diags.AddError(summary, fmt.Sprintf("Status %q after %q: %s", failed.Phase, failed.Action, failed.Reason))
 }
 
 // updateDone completes an update when the cluster is RUNNING with the requested spec and the
@@ -410,76 +405,6 @@ func hiddenInstanceRun(ctx context.Context, ci typed.ComputeInstanceInterface, n
 		return false, ""
 	}
 	return inst.Status.Failed(), inst.Status.TriggerID()
-}
-
-// maxNodeFailures bounds how many failed nodes an error message describes.
-const maxNodeFailures = 3
-
-// clusterNames lists the cluster names of a project or workspace, always including cluster, so that
-// a node instance can be attributed to the cluster that owns it (see clusterOwning).
-func (r *mksClusterResource) clusterNames(ctx context.Context, project, workspace, cluster string) []string {
-	names := []string{cluster}
-	clusters, err := listPages(func(opts gpupaas.ListOptions) ([]apiv1.MKSCluster, string, error) {
-		list, err := r.clusters(project, workspace).List(ctx, opts)
-		if err != nil {
-			return nil, "", err
-		}
-		return list.Items, list.Metadata.Continue, nil
-	})
-	if err != nil {
-		return names
-	}
-	for _, c := range clusters {
-		names = append(names, c.Metadata.Name)
-	}
-	return names
-}
-
-// nodeFailureDetails describes why a cluster or its nodes failed: the compute instances that back
-// first-class clusters and nodes carry the workflow error and the provisioning log. The cluster's
-// own instance explains failures before any node exists (for example "no healthy agents found").
-// Best effort: it returns "" when they cannot be read.
-func (r *mksClusterResource) nodeFailureDetails(ctx context.Context, project, workspace, cluster string) string {
-	var ci typed.ComputeInstanceInterface
-	if workspace == "" {
-		ci = r.pd.Clientset.V1alpha1().ComputeInstances(project)
-	} else {
-		ci = r.pd.Clientset.V1alpha1().Workspaces(project).ComputeInstances(workspace)
-	}
-	items, err := listAllInstances(ctx, ci)
-	if err != nil {
-		return ""
-	}
-	owners := r.clusterNames(ctx, project, workspace, cluster)
-	var b strings.Builder
-	shown := 0
-	for i := range items {
-		inst := &items[i]
-		isCluster := inst.Metadata.Name == cluster
-		if clusterOwning(inst.Metadata.Name, owners) != cluster || inst.Status.Phase() != apiv1.ComputeStatusFailed || shown >= maxNodeFailures {
-			continue
-		}
-		shown++
-		kind := "Node"
-		if isCluster {
-			kind = "Cluster workflow"
-		}
-		fmt.Fprintf(&b, "\n\n%s %s failed:", kind, inst.Metadata.Name)
-		errs := workflowErrors(inst.Status.WorkflowStatus)
-		if len(errs) == 0 {
-			errs = []string{inst.Status.Reason}
-		}
-		for _, e := range errs {
-			fmt.Fprintf(&b, "\n  %s", truncate(e, 700))
-		}
-		if lg, lerr := ci.FailureLog(ctx, inst.Metadata.Name, 12); lerr == nil && len(lg.Lines) > 0 {
-			b.WriteString("\n  Log excerpt:")
-			for _, line := range lg.Lines {
-				fmt.Fprintf(&b, "\n    %s", truncate(line, 300))
-			}
-		}
-	}
-	return b.String()
 }
 
 func truncate(s string, n int) string {

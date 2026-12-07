@@ -545,8 +545,8 @@ func TestAccBareMetal_skuWithoutAgentIsOnlyAWarning(t *testing.T) {
 	})
 }
 
-func TestAccBareMetal_provisionFailureShowsTheWorkflowCauseAndIsCleanedUp(t *testing.T) {
-	// The instance only says "due to an internal error"; the cause is on the compute instance behind it.
+func TestAccBareMetal_provisionFailureShowsOnlyThePlatformReasonAndIsCleanedUp(t *testing.T) {
+	// The instance only says "due to an internal error"; the workflow cause on the compute instance behind it is internal and not shown (RC-58063).
 	srv, _ := newBMMock(t, bmapi.Options{})
 	srv.FailProvision = func(string) string { return "x" }
 	srv.FailureCause = func(string) string { return "no healthy agents found. assigned agents: agent-a" }
@@ -558,7 +558,7 @@ func TestAccBareMetal_provisionFailureShowsTheWorkflowCauseAndIsCleanedUp(t *tes
 			ExpectError: errRe(`due to an internal error`),
 		}, {
 			Config:      bmConfig(srv.URL, "", ""),
-			ExpectError: errRe(`no healthy agents found. assigned agents: agent-a`),
+			ExpectError: errRe(`due to an internal error`),
 		}},
 	})
 }
@@ -683,9 +683,9 @@ data "gpupaas_bare_metal_sku" "p" {
 	})
 }
 
-func TestAccBareMetal_provisionFailureShowsTheMachinesOwnDetailWhenTheComputeInstanceIsGone(t *testing.T) {
-	// After a teardown the compute instance behind a machine can be gone, while the failed record
-	// still names the cause in status.reasonDetail.
+func TestAccBareMetal_provisionFailureDoesNotShowTheMachinesReasonDetail(t *testing.T) {
+	// The failed record names a cause in status.reasonDetail. It is internal and not shown (RC-58063): the error
+	// carries the platform's reason only.
 	srv, _ := newBMMock(t, bmapi.Options{})
 	srv.FailProvision = func(string) string { return "x" }
 	srv.ReasonDetail = func(string) string { return "node-provision: Bond configuration failed (exit=124)." }
@@ -694,7 +694,7 @@ func TestAccBareMetal_provisionFailureShowsTheMachinesOwnDetailWhenTheComputeIns
 		CheckDestroy:             checkBMGone(srv),
 		Steps: []resource.TestStep{{
 			Config:      bmConfig(srv.URL, "", ""),
-			ExpectError: errRe(`Bond configuration failed (exit=124).`),
+			ExpectError: errRe(`Bare metal provisioning failed`),
 		}},
 	})
 }

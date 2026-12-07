@@ -745,8 +745,9 @@ func TestAccVM_skuWithoutAgentIsOnlyAWarning(t *testing.T) {
 	})
 }
 
-func TestAccVM_provisionFailureShowsTheWorkflowCauseAndIsCleanedUp(t *testing.T) {
-	// The VM only says "due to an internal error"; the cause is on the compute instance behind it.
+func TestAccVM_provisionFailureShowsOnlyThePlatformReasonAndIsCleanedUp(t *testing.T) {
+	// The VM only says "due to an internal error"; the workflow cause on the compute instance behind it is internal and
+	// not shown (RC-58063).
 	srv, _ := newVMMock(t, vmapi.Options{})
 	srv.FailProvision = func(string) string { return "x" }
 	srv.FailureCause = func(string) string { return "Invalid host configuration: host_ip is unbound" }
@@ -758,7 +759,7 @@ func TestAccVM_provisionFailureShowsTheWorkflowCauseAndIsCleanedUp(t *testing.T)
 			ExpectError: errRe(`due to an internal error`),
 		}, {
 			Config:      vmConfig(srv.URL, "", ""),
-			ExpectError: errRe(`Invalid host configuration: host_ip is unbound`),
+			ExpectError: errRe(`due to an internal error`),
 		}},
 	})
 }
@@ -887,7 +888,8 @@ data "gpupaas_virtual_machine_sku" "p" {
 	})
 }
 
-func TestAccVM_provisionFailureShowsTheVMsOwnDetailWhenTheComputeInstanceIsGone(t *testing.T) {
+// The failed record names a cause in status.reasonDetail. It is internal and not shown (RC-58063).
+func TestAccVM_provisionFailureDoesNotShowTheVMsReasonDetail(t *testing.T) {
 	srv, _ := newVMMock(t, vmapi.Options{})
 	srv.FailProvision = func(string) string { return "x" }
 	srv.ReasonDetail = func(string) string { return "vm-provision: no host with free capacity in dc1" }
@@ -896,7 +898,7 @@ func TestAccVM_provisionFailureShowsTheVMsOwnDetailWhenTheComputeInstanceIsGone(
 		CheckDestroy:             checkVMGone(srv),
 		Steps: []resource.TestStep{{
 			Config:      vmConfig(srv.URL, "", ""),
-			ExpectError: errRe(`no host with free capacity in dc1`),
+			ExpectError: errRe(`VM provisioning failed`),
 		}},
 	})
 }

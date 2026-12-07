@@ -258,9 +258,8 @@ func (t *vmTimeoutsModel) get(kind string, def time.Duration, diags *diag.Diagno
 	return d
 }
 
-// addVMFailure turns a failed run into a Terraform error with the status and the reason, plus the
-// workflow error and log excerpt of the compute instance behind the VM: the VM's own reason is generic
-// ("due to an internal error").
+// addVMFailure turns a failed run into a Terraform error with the status and the platform's reason. The workflow
+// errors and logs behind the VM are internal and are not shown (RC-58063).
 func (r *vmResource) addVMFailure(ctx context.Context, diags *diag.Diagnostics, summary, project, workspace, name string, err error) {
 	var failed *typed.VMInstanceFailedError
 	if !errors.As(err, &failed) {
@@ -268,13 +267,7 @@ func (r *vmResource) addVMFailure(ctx context.Context, diags *diag.Diagnostics, 
 		return
 	}
 	msg := fmt.Sprintf("Status %q after %q: %s", failed.Phase, failed.Action, failed.Reason)
-	details := hiddenInstanceFailure(ctx, hiddenInstances(r.pd, project, workspace), name, failed.Reason)
-	if details == "" && failed.VMInstance != nil && failed.VMInstance.Status.ReasonDetail != "" {
-		// The compute instance behind the VM is gone or unreadable (after a teardown, for example): the VM's
-		// own detail still names the cause.
-		details = "\n\nWorkflow details:\n  " + truncate(failed.VMInstance.Status.ReasonDetail, 700)
-	}
-	diags.AddError(summary, msg+details)
+	diags.AddError(summary, msg)
 }
 
 // vmSettled is the wait predicate for an update: the VM is up or down, not mid-change.

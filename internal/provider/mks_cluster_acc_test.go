@@ -394,8 +394,8 @@ func TestAccMKSCluster_provisionFailureIsReportedAndCleanedUp(t *testing.T) {
 	})
 }
 
-func TestAccMKSCluster_provisionFailureShowsTheNodeCause(t *testing.T) {
-	// The cluster only says "a node failed"; the cause lives on the failed node's compute instance.
+func TestAccMKSCluster_provisionFailureShowsOnlyThePlatformReason(t *testing.T) {
+	// The cluster only says "a node failed"; the node's workflow cause is internal and not shown (RC-58063).
 	srv, _ := newMKSMock(t, clusterapi.Options{})
 	srv.FailProvision = func(string) string { return "Couldn't provision cluster c1 because a node failed to provision." }
 	srv.NodeFailure = func(string) string {
@@ -406,14 +406,14 @@ func TestAccMKSCluster_provisionFailureShowsTheNodeCause(t *testing.T) {
 		CheckDestroy:             checkMKSGone(srv),
 		Steps: []resource.TestStep{{
 			Config:      clusterConfig(srv.URL, "1.36", "", ""),
-			ExpectError: errRe(`Node c1-node-m0 failed: Failed to execute Node Provisioning handler: Bond configuration failed (exit=124).`),
+			ExpectError: errRe(`Couldn't provision cluster c1 because a node failed to provision.`),
 		}},
 	})
 }
 
-func TestAccMKSCluster_provisionFailureShowsTheClusterWorkflowCause(t *testing.T) {
-	// Before any node exists the cause is on the cluster's own instance (live example on QC:
-	// "no healthy agents found"), while the cluster itself only says "temporarily unavailable".
+func TestAccMKSCluster_provisionFailureDoesNotShowTheClusterWorkflowCause(t *testing.T) {
+	// Before any node exists the cause is on the cluster's own instance (live example on QC: "no healthy agents found").
+	// It is internal and not shown; the cluster's own reason is (RC-58063).
 	srv, _ := newMKSMock(t, clusterapi.Options{})
 	srv.FailProvision = func(string) string { return "Couldn't provision cluster c1; provisioning is temporarily unavailable." }
 	srv.ClusterFailure = func(string) string { return "no healthy agents found. assigned agents: agent-a, agent-b" }
@@ -422,7 +422,7 @@ func TestAccMKSCluster_provisionFailureShowsTheClusterWorkflowCause(t *testing.T
 		CheckDestroy:             checkMKSGone(srv),
 		Steps: []resource.TestStep{{
 			Config:      clusterConfig(srv.URL, "1.36", "", ""),
-			ExpectError: errRe(`Cluster workflow c1 failed: no healthy agents found. assigned agents: agent-a, agent-b`),
+			ExpectError: errRe(`provisioning is temporarily unavailable`),
 		}},
 	})
 }
@@ -586,7 +586,7 @@ func TestAccMKSCluster_updateThatFailsWhileTheClusterStaysRunningIsReported(t *t
 			{Config: clusterConfig(srv.URL, "1.36", "", "")},
 			{
 				Config:      clusterConfig(srv.URL, "1.36", "    worker_pools = ["+pool("pool-a", 1)+"]", ""),
-				ExpectError: errRe(`Bond configuration failed (exit=124).`),
+				ExpectError: errRe(`Cluster update failed`),
 			},
 		},
 	})

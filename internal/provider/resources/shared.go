@@ -23,24 +23,6 @@ func SetPollIntervalForTesting(d time.Duration) (restore func()) {
 	return func() { pollInterval = old }
 }
 
-// workflowErrors extracts workflowStatus.resources[].errors[].raw.
-func workflowErrors(ws map[string]any) []string {
-	var out []string
-	resources, _ := ws["resources"].([]any)
-	for _, res := range resources {
-		rm, _ := res.(map[string]any)
-		errs, _ := rm["errors"].([]any)
-		for _, e := range errs {
-			if em, ok := e.(map[string]any); ok {
-				if raw, ok := em["raw"].(string); ok && raw != "" {
-					out = append(out, raw)
-				}
-			}
-		}
-	}
-	return out
-}
-
 // normalizedActionValue returns the comparable form of a desired_action value:
 // "" for null/unknown, otherwise the literal string. "none" stays as "none" since
 // it has explicit "do-nothing" semantics.
