@@ -400,6 +400,41 @@ func TestAccVM_changingThePresetReplacesTheVM(t *testing.T) {
 	})
 }
 
+// The platform refuses a datacenter change on an existing VM ("can't be changed after the virtual machine is created"),
+// so the plan says replace instead of promising an in-place update that fails during the apply (RC-58078).
+func TestAccVM_changingTheDatacenterReplacesTheVM(t *testing.T) {
+	srv, _ := newVMMock(t, vmapi.Options{})
+	cfg := func(dc string) string {
+		return strings.Replace(vmConfig(srv.URL, `    datacenter = "`+dc+`"`, ""), `type    = "vm-small"`, `type    = "vm-noip"`, 1)
+	}
+	resource.Test(t, resource.TestCase{
+		ProtoV6ProviderFactories: protoFactories(),
+		CheckDestroy:             checkVMGone(srv),
+		Steps: []resource.TestStep{
+			{Config: cfg("dc1"), Check: resource.TestCheckResourceAttr(vmAddr, "spec.datacenter", "dc1")},
+			{
+				Config:   cfg("dc1"), // the same value: nothing to do
+				PlanOnly: true,
+			},
+			{
+				Config: cfg("dc2"),
+				ConfigPlanChecks: resource.ConfigPlanChecks{
+					PreApply: []plancheck.PlanCheck{plancheck.ExpectResourceAction(vmAddr, plancheck.ResourceActionDestroyBeforeCreate)},
+				},
+				Check: resource.ComposeAggregateTestCheckFunc(
+					resource.TestCheckResourceAttr(vmAddr, "spec.datacenter", "dc2"),
+					func(_ *terraform.State) error {
+						if n := countVM(srv, "DELETE "); n != 1 {
+							return fmt.Errorf("%d deletes after a datacenter change, want 1", n)
+						}
+						return nil
+					},
+				),
+			},
+		},
+	})
+}
+
 func TestAccVM_changingTheImageReplacesTheVM(t *testing.T) {
 	srv, _ := newVMMock(t, vmapi.Options{})
 	resource.Test(t, resource.TestCase{

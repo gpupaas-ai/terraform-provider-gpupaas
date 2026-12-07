@@ -178,7 +178,7 @@ Optional:
 
 - `assign_public_ip` (Boolean) Assign a public IP. Allowed only when the SKU's public IP policy is `Enabled` or `CustomerSelectable`. Day-2: switch it on or off on a running machine (the console's Public IP Assignment edit); the machine is updated in place, not replaced, and the platform re-runs its workflow for about a minute.
 - `contract_term` (Number) Contract term in months, one the SKU offers.
-- `datacenter` (String) Datacenter the machine is placed in, one of the SKU's datacenters. Defaults to the SKU's only datacenter.
+- `datacenter` (String) Datacenter the machine is placed in, one of the SKU's datacenters. Defaults to the SKU's only datacenter. A machine cannot be moved to another datacenter, so changing it replaces the machine.
 - `hss_storage` (String) Name of a high-speed shared filesystem storage to mount.
 - `object_storage` (String) Name of an object storage to attach.
 - `security_group` (String) Name of an existing security group of the workspace. Day-2: change it, or remove the attribute to detach the group, on a running machine (the console's Security Group edit); the machine is updated in place, not replaced. The platform re-runs the machine's workflow for about a minute.

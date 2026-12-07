@@ -126,8 +126,8 @@ func (r *vmResource) Schema(_ context.Context, _ resource.SchemaRequest, resp *r
 					"datacenter": schema.StringAttribute{
 						Optional:            true,
 						Computed:            true,
-						PlanModifiers:       useState,
-						MarkdownDescription: "Datacenter the VM is placed in, one of the SKU's datacenters. Defaults to the SKU's only datacenter.",
+						PlanModifiers:       replaceUseState,
+						MarkdownDescription: "Datacenter the VM is placed in, one of the SKU's datacenters. Defaults to the SKU's only datacenter. The platform cannot move a VM to another datacenter, so changing it replaces the VM.",
 					},
 					"vpc": schema.StringAttribute{
 						Optional:            true,

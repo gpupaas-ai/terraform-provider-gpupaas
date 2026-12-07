@@ -14,6 +14,7 @@ import (
 	"github.com/gpupaas-ai/gpupaas-go/clientset"
 	"github.com/gpupaas-ai/gpupaas-go/mock/bmapi"
 	"github.com/hashicorp/terraform-plugin-testing/helper/resource"
+	"github.com/hashicorp/terraform-plugin-testing/plancheck"
 	"github.com/hashicorp/terraform-plugin-testing/terraform"
 
 	"github.com/gpupaas-ai/terraform-provider-gpupaas/internal/provider/resources"
@@ -319,6 +320,38 @@ func TestAccBareMetal_lifecycle(t *testing.T) {
 					}
 					return nil
 				},
+			},
+		},
+	})
+}
+
+// A machine cannot be moved to another datacenter, so the plan says replace instead of promising an in-place update
+// that the platform refuses during the apply.
+func TestAccBareMetal_changingTheDatacenterReplacesTheMachine(t *testing.T) {
+	srv, _ := newBMMock(t, bmapi.Options{})
+	cfg := func(dc string) string {
+		return strings.Replace(bmConfig(srv.URL, `    datacenter = "`+dc+`"`, ""), `type    = "bm-l40s"`, `type    = "bm-noip"`, 1)
+	}
+	resource.Test(t, resource.TestCase{
+		ProtoV6ProviderFactories: protoFactories(),
+		CheckDestroy:             checkBMGone(srv),
+		Steps: []resource.TestStep{
+			{Config: cfg("dc1"), Check: resource.TestCheckResourceAttr(bmAddr, "spec.datacenter", "dc1")},
+			{Config: cfg("dc1"), PlanOnly: true}, // the same value: nothing to do
+			{
+				Config: cfg("dc2"),
+				ConfigPlanChecks: resource.ConfigPlanChecks{
+					PreApply: []plancheck.PlanCheck{plancheck.ExpectResourceAction(bmAddr, plancheck.ResourceActionDestroyBeforeCreate)},
+				},
+				Check: resource.ComposeAggregateTestCheckFunc(
+					resource.TestCheckResourceAttr(bmAddr, "spec.datacenter", "dc2"),
+					func(_ *terraform.State) error {
+						if n := countBM(srv, "DELETE "); n != 1 {
+							return fmt.Errorf("%d deletes after a datacenter change, want 1", n)
+						}
+						return nil
+					},
+				),
 			},
 		},
 	})

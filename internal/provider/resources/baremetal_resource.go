@@ -81,6 +81,7 @@ func (r *bareMetalResource) Schema(_ context.Context, _ resource.SchemaRequest, 
 		md.Attributes[k] = sa
 	}
 	useState := []planmodifier.String{stringplanmodifier.UseStateForUnknown()}
+	replaceUseState := []planmodifier.String{stringplanmodifier.UseStateForUnknown(), stringplanmodifier.RequiresReplace()}
 	resp.Schema = schema.Schema{
 		MarkdownDescription: "A first-class bare-metal machine (`dev.envmgmt.io/v1` `BareMetal`), created from a bare-metal SKU (BmProfile). " +
 			"Creating the resource provisions a machine from the SKU's inventory and waits until it is running, which takes many minutes. " +
@@ -113,8 +114,8 @@ func (r *bareMetalResource) Schema(_ context.Context, _ resource.SchemaRequest, 
 					"datacenter": schema.StringAttribute{
 						Optional:            true,
 						Computed:            true,
-						PlanModifiers:       useState,
-						MarkdownDescription: "Datacenter the machine is placed in, one of the SKU's datacenters. Defaults to the SKU's only datacenter.",
+						PlanModifiers:       replaceUseState,
+						MarkdownDescription: "Datacenter the machine is placed in, one of the SKU's datacenters. Defaults to the SKU's only datacenter. A machine cannot be moved to another datacenter, so changing it replaces the machine.",
 					},
 					"vpc": schema.StringAttribute{
 						Optional:            true,

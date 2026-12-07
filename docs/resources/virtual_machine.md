@@ -184,7 +184,7 @@ Optional:
 - `assign_public_ip` (Boolean) Assign a public IP. Honored only when the SKU's public IP mode is `Optional`; `Always` and `None` fix it.
 - `boot_disk_size` (Number) Boot disk size in GB, within the SKU's range and a multiple of its step above the minimum. Defaults to the SKU's minimum: Terraform sends it explicitly, because the platform's own default is 40 GB, which can be more than the SKU or the host allows. It can be increased on an existing VM, which resizes the disk in place and does not replace the VM; it cannot be decreased (the plan fails).
 - `cpu_count` (String) Number of vCPUs, as the SKU lists it. Together with `memory` (and `gpu_count` for a GPU SKU) it must match one preset row of the SKU. Changing it replaces the VM.
-- `datacenter` (String) Datacenter the VM is placed in, one of the SKU's datacenters. Defaults to the SKU's only datacenter.
+- `datacenter` (String) Datacenter the VM is placed in, one of the SKU's datacenters. Defaults to the SKU's only datacenter. The platform cannot move a VM to another datacenter, so changing it replaces the VM.
 - `gpu_count` (String) Number of GPUs; required for a GPU SKU, where it must match a GPU preset row. Changing it replaces the VM.
 - `memory` (String) Memory in GiB, as the SKU lists it. Must match the preset row of `cpu_count`. Changing it replaces the VM.
 - `preset` (String) Name of one of the SKU's size presets, such as `Small`. Terraform looks the preset up in the SKU and sets `cpu_count`, `memory` (and `gpu_count`) from it. Set this or `cpu_count` and `memory`, not both.
