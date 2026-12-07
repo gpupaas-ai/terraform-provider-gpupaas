@@ -357,6 +357,34 @@ func TestAccBareMetal_changingTheDatacenterReplacesTheMachine(t *testing.T) {
 	})
 }
 
+// The platform installs the SSH key when the machine is created and cannot change it (RC-58081).
+func TestAccBareMetal_namingAnotherSSHKeyReplacesTheMachine(t *testing.T) {
+	srv, _ := newBMMock(t, bmapi.Options{SSHKeys: []string{"mine", "other"}})
+	resource.Test(t, resource.TestCase{
+		ProtoV6ProviderFactories: protoFactories(),
+		CheckDestroy:             checkBMGone(srv),
+		Steps: []resource.TestStep{
+			{Config: bmConfig(srv.URL, "", ""), Check: resource.TestCheckResourceAttr(bmAddr, "spec.ssh_key", "mine")},
+			{Config: bmConfig(srv.URL, "", ""), PlanOnly: true},
+			{
+				Config: strings.Replace(bmConfig(srv.URL, "", ""), `ssh_key = "mine"`, `ssh_key = "other"`, 1),
+				ConfigPlanChecks: resource.ConfigPlanChecks{
+					PreApply: []plancheck.PlanCheck{plancheck.ExpectResourceAction(bmAddr, plancheck.ResourceActionDestroyBeforeCreate)},
+				},
+				Check: resource.ComposeAggregateTestCheckFunc(
+					resource.TestCheckResourceAttr(bmAddr, "spec.ssh_key", "other"),
+					func(_ *terraform.State) error {
+						if n := countBM(srv, "DELETE "); n != 1 {
+							return fmt.Errorf("%d deletes after another key, want 1", n)
+						}
+						return nil
+					},
+				),
+			},
+		},
+	})
+}
+
 func TestAccBareMetal_changingTheImageReplacesTheMachine(t *testing.T) {
 	srv, _ := newBMMock(t, bmapi.Options{})
 	var first string

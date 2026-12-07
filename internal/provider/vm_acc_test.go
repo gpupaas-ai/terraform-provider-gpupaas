@@ -435,6 +435,35 @@ func TestAccVM_changingTheDatacenterReplacesTheVM(t *testing.T) {
 	})
 }
 
+// The platform installs the SSH key when the VM is created and cannot change it, so naming another key replaces the VM
+// instead of planning an in-place update that does nothing (RC-58081). The key resource itself still updates in place.
+func TestAccVM_namingAnotherSSHKeyReplacesTheVM(t *testing.T) {
+	srv, _ := newVMMock(t, vmapi.Options{SSHKeys: []string{"mine", "other"}})
+	resource.Test(t, resource.TestCase{
+		ProtoV6ProviderFactories: protoFactories(),
+		CheckDestroy:             checkVMGone(srv),
+		Steps: []resource.TestStep{
+			{Config: vmConfig(srv.URL, "", ""), Check: resource.TestCheckResourceAttr(vmAddr, "spec.ssh_key", "mine")},
+			{Config: vmConfig(srv.URL, "", ""), PlanOnly: true}, // the same key: nothing to do
+			{
+				Config: strings.Replace(vmConfig(srv.URL, "", ""), `ssh_key = "mine"`, `ssh_key = "other"`, 1),
+				ConfigPlanChecks: resource.ConfigPlanChecks{
+					PreApply: []plancheck.PlanCheck{plancheck.ExpectResourceAction(vmAddr, plancheck.ResourceActionDestroyBeforeCreate)},
+				},
+				Check: resource.ComposeAggregateTestCheckFunc(
+					resource.TestCheckResourceAttr(vmAddr, "spec.ssh_key", "other"),
+					func(_ *terraform.State) error {
+						if n := countVM(srv, "DELETE "); n != 1 {
+							return fmt.Errorf("%d deletes after another key, want 1", n)
+						}
+						return nil
+					},
+				),
+			},
+		},
+	})
+}
+
 func TestAccVM_changingTheImageReplacesTheVM(t *testing.T) {
 	srv, _ := newVMMock(t, vmapi.Options{})
 	resource.Test(t, resource.TestCase{

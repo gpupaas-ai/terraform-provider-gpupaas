@@ -121,7 +121,8 @@ func (r *vmResource) Schema(_ context.Context, _ resource.SchemaRequest, resp *r
 					},
 					"ssh_key": schema.StringAttribute{
 						Optional:            true,
-						MarkdownDescription: "Name of an existing SSH key in the VM's workspace to install: the way to log in to the VM. There is no password attribute.",
+						MarkdownDescription: "Name of an existing SSH key in the VM's workspace to install: the way to log in to the VM. There is no password attribute. The platform installs it when the VM is created and cannot change it afterwards, so naming another key replaces the VM. Changing the public key of the `gpupaas_ssh_key` resource does not.",
+						PlanModifiers:       []planmodifier.String{stringplanmodifier.RequiresReplace()},
 					},
 					"datacenter": schema.StringAttribute{
 						Optional:            true,

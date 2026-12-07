@@ -190,7 +190,7 @@ Optional:
 - `preset` (String) Name of one of the SKU's size presets, such as `Small`. Terraform looks the preset up in the SKU and sets `cpu_count`, `memory` (and `gpu_count`) from it. Set this or `cpu_count` and `memory`, not both.
 - `security_group` (String) Name of an existing security group of the workspace (one). Day-2: change it, or remove the attribute to detach the group, on a running VM (the console's Security Group edit); the VM is updated in place, not replaced.
 - `shared_storage` (String) Name of a shared filesystem storage to mount.
-- `ssh_key` (String) Name of an existing SSH key in the VM's workspace to install: the way to log in to the VM. There is no password attribute.
+- `ssh_key` (String) Name of an existing SSH key in the VM's workspace to install: the way to log in to the VM. There is no password attribute. The platform installs it when the VM is created and cannot change it afterwards, so naming another key replaces the VM. Changing the public key of the `gpupaas_ssh_key` resource does not.
 - `subnet` (String) Subnet of the VPC. Defaults to the platform's choice.
 - `user_data` (String, Sensitive) Cloud-init script as plain text. Kept as configured: the API's stored form is not compared. Marked sensitive because scripts often carry secrets, so it is hidden in plans and CLI output; it is still stored in the Terraform state, so protect the state.
 - `vpc` (String) VPC to attach the VM to. Defaults to the platform's choice.
