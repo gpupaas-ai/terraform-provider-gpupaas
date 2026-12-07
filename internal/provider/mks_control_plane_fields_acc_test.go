@@ -3,6 +3,7 @@ package provider_test
 import (
 	"fmt"
 	"regexp"
+	"strings"
 	"testing"
 
 	"github.com/gpupaas-ai/gpupaas-go/mock/clusterapi"
@@ -133,6 +134,36 @@ func TestAccMKSCluster_forceDestroyIsNotAnArgument(t *testing.T) {
 				Config:      poolsConfigWith(srv.URL, "1.35", cpNetwork, "", "", "  force_destroy = true"),
 				PlanOnly:    true,
 				ExpectError: regexp.MustCompile(`(?s)Unsupported argument.*force_destroy`),
+			},
+		},
+	})
+}
+
+// The platform installs the SSH key when the cluster is created and cannot change it (Bhargav: ssh key and passwords are
+// day 0 only), so naming another key replaces the cluster. The key resource itself still updates in place.
+func TestAccMKSCluster_namingAnotherSSHKeyReplacesTheCluster(t *testing.T) {
+	srv := newPoolsMock(t, clusterapi.Options{SSHKeys: []string{"mine", "other"}})
+	cfg := poolsConfig(srv.URL, "1.35", cpNetwork, gpuPool(""))
+	resource.Test(t, resource.TestCase{
+		ProtoV6ProviderFactories: protoFactories(),
+		CheckDestroy:             checkMKSGone(srv),
+		Steps: []resource.TestStep{
+			{Config: cfg, Check: resource.TestCheckResourceAttr(mksAddr, "spec.control_plane.ssh_key", "mine")},
+			{Config: cfg, PlanOnly: true}, // the same key: nothing to do
+			{
+				Config: strings.Replace(cfg, `ssh_key    = "mine"`, `ssh_key    = "other"`, 1),
+				ConfigPlanChecks: resource.ConfigPlanChecks{
+					PreApply: []plancheck.PlanCheck{plancheck.ExpectResourceAction(mksAddr, plancheck.ResourceActionDestroyBeforeCreate)},
+				},
+				Check: resource.ComposeAggregateTestCheckFunc(
+					resource.TestCheckResourceAttr(mksAddr, "spec.control_plane.ssh_key", "other"),
+					func(_ *terraform.State) error {
+						if n := countMKS(srv, "DELETE "); n != 1 {
+							return fmt.Errorf("%d deletes after another key, want 1", n)
+						}
+						return nil
+					},
+				),
 			},
 		},
 	})

@@ -274,7 +274,7 @@ Required:
 - `node_count` (Number) Number of control-plane nodes: `1`, or `3` for high availability. It cannot change once the cluster exists.
 - `os_image` (String) Operating system image, one of the profile's images. Changing it on an existing pool re-images the pool's nodes (a rolling replacement).
 - `sku_name` (String) Compute SKU for the nodes (a bare-metal or VM profile name), one of the profile's SKUs. The GPU model and the GPU count per node come from the SKU (for a VM SKU from the preset whose name is the `sku_name`); a pool cannot choose them.
-- `ssh_key` (String) Name of an existing SSH key resource of the workspace to install on every node of the cluster (the control plane and all worker pools); an inline public key is not accepted. This is the way to log in to the nodes: there is no password attribute.
+- `ssh_key` (String) Name of an existing SSH key resource of the workspace to install on every node of the cluster (the control plane and all worker pools); an inline public key is not accepted. This is the way to log in to the nodes: there is no password attribute. The platform installs it when the cluster is created and cannot change it afterwards, so naming another key replaces the cluster. Changing the public key of the `gpupaas_ssh_key` resource does not.
 
 Optional:
 

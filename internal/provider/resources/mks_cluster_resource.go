@@ -130,7 +130,9 @@ func (r *mksClusterResource) Schema(_ context.Context, _ resource.SchemaRequest,
 			attrs["ssh_key"] = schema.StringAttribute{
 				Required: true,
 				MarkdownDescription: "Name of an existing SSH key resource of the workspace to install on every node of the cluster (the control plane and all worker pools); an inline public key is not accepted. " +
-					"This is the way to log in to the nodes: there is no password attribute.",
+					"This is the way to log in to the nodes: there is no password attribute. The platform installs it when the cluster is created and cannot change it afterwards, " +
+					"so naming another key replaces the cluster. Changing the public key of the `gpupaas_ssh_key` resource does not.",
+				PlanModifiers: []planmodifier.String{stringplanmodifier.RequiresReplace()},
 			}
 			attrs["node_count"] = schema.Int64Attribute{Required: true, MarkdownDescription: "Number of control-plane nodes: `1`, or `3` for high availability. It cannot change once the cluster exists."}
 			attrs["name"] = schema.StringAttribute{Optional: true, Computed: true, Default: stringdefault.StaticString("control-plane"), MarkdownDescription: "Name of the control-plane group."}
