@@ -140,9 +140,10 @@ func (r *mksClusterResource) Schema(_ context.Context, _ resource.SchemaRequest,
 			attrs["compute_type"] = schema.StringAttribute{Computed: true, PlanModifiers: useState, MarkdownDescription: "`CPU`, `GPU` or `CUSTOM` (a bare-metal SKU without a catalog GPU), derived by the platform from the SKU."}
 		} else {
 			attrs["node_count"] = schema.Int64Attribute{
-				Required: true,
-				MarkdownDescription: "Number of nodes. With `scaling_mode = \"automatic\"` it is the size the pool starts with: the autoscaler then moves the size between " +
-					"`min_nodes` and `max_nodes`, and Terraform does not set it back.",
+				Optional: true,
+				MarkdownDescription: "Number of nodes. Required with `scaling_mode = \"manual\"`. With `scaling_mode = \"automatic\"` leave it out: the platform starts a new pool at `min_nodes`, " +
+					"the autoscaler then moves the size between `min_nodes` and `max_nodes`, and Terraform does not set it back. A value given for an automatic pool is only a starting size " +
+					"between the bounds, and is ignored for a pool that already runs.",
 			}
 			attrs["name"] = schema.StringAttribute{Required: true, MarkdownDescription: "Name of the worker pool. It identifies the pool: renaming one removes it and adds a new one."}
 			attrs["scaling_mode"] = schema.StringAttribute{Optional: true, Computed: true, Default: stringdefault.StaticString("manual"), MarkdownDescription: "`manual` (a fixed `node_count`, the default) or `automatic` (between `min_nodes` and `max_nodes`)."}

@@ -77,12 +77,11 @@ resource "gpupaas_kubernetes_cluster" "demo" {
     #     taints      = [{ key = "nvidia.com/gpu", value = "true", effect = "NoSchedule" }]
     #   },
     #   {
-    #     # Between 1 and 5 nodes; node_count is the size the pool starts with.
+    #     # Between 1 and 5 nodes. No node_count: a new pool starts at min_nodes, then the autoscaler owns the size.
     #     name              = "cpu-pool"
     #     scaling_mode      = "automatic"
     #     min_nodes         = 1
     #     max_nodes         = 5
-    #     node_count        = 2
     #     sku_name          = "vm-small"
     #     sku_type          = "VMAAS"
     #     os_image          = "ubuntu-26"
@@ -398,7 +397,6 @@ Required:
 
 - `name` (String) Name of the worker pool. It identifies the pool: renaming one removes it and adds a new one.
 - `network` (Attributes) VPC, subnet and security group of the nodes. `vpc` and `subnet` are required for every group. The network is fixed once the pool exists: to use another one, add a new pool and remove the old one. (see [below for nested schema](#nestedatt--spec--worker_pools--network))
-- `node_count` (Number) Number of nodes. With `scaling_mode = "automatic"` it is the size the pool starts with: the autoscaler then moves the size between `min_nodes` and `max_nodes`, and Terraform does not set it back.
 - `os_image` (String) Operating system image, one of the profile's images. Changing it on an existing pool re-images the pool's nodes (a rolling replacement).
 - `sku_name` (String) Compute SKU for the nodes (a bare-metal or VM profile name), one of the profile's SKUs. The GPU model and the GPU count per node come from the SKU (for a VM SKU from the preset whose name is the `sku_name`); a pool cannot choose them.
 
@@ -412,6 +410,7 @@ Optional:
 - `labels` (Map of String) Kubernetes labels of the group's nodes. The map replaces the group's labels.
 - `max_nodes` (Number) Largest size of an automatic pool. Only with `scaling_mode = "automatic"`.
 - `min_nodes` (Number) Smallest size of an automatic pool. Only with `scaling_mode = "automatic"`.
+- `node_count` (Number) Number of nodes. Required with `scaling_mode = "manual"`. With `scaling_mode = "automatic"` leave it out: the platform starts a new pool at `min_nodes`, the autoscaler then moves the size between `min_nodes` and `max_nodes`, and Terraform does not set it back. A value given for an automatic pool is only a starting size between the bounds, and is ignored for a pool that already runs.
 - `scaling_mode` (String) `manual` (a fixed `node_count`, the default) or `automatic` (between `min_nodes` and `max_nodes`).
 - `sku_type` (String) `BMAAS` (bare metal) or `VMAAS` (virtual machines). The platform stamps it from the SKU.
 - `taints` (Attributes List) Kubernetes taints of the group's nodes. The list replaces the group's taints. (see [below for nested schema](#nestedatt--spec--worker_pools--taints))

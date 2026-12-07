@@ -341,6 +341,9 @@ func validateMKSScaling(at path.Path, wp mksWorkerPoolModel, diags *diag.Diagnos
 	mode := strings.ToLower(wp.ScalingMode.ValueString())
 	switch mode {
 	case "", apiv1.MKSScalingManual:
+		if wp.NodeCount.IsNull() {
+			diags.AddAttributeError(at.AtName("node_count"), "node_count is required", "A pool with scaling_mode = \"manual\" needs node_count. Only a pool with scaling_mode = \"automatic\" can leave it out.")
+		}
 		if known(wp.MinNodes) || known(wp.MaxNodes) || wp.MinNodes.IsUnknown() || wp.MaxNodes.IsUnknown() {
 			diags.AddAttributeError(at.AtName("scaling_mode"), "min_nodes and max_nodes need automatic scaling",
 				"min_nodes and max_nodes only apply with scaling_mode = \"automatic\". Set the mode, or remove them and use node_count.")

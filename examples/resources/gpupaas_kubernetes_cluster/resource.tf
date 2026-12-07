@@ -62,12 +62,11 @@ resource "gpupaas_kubernetes_cluster" "demo" {
     #     taints      = [{ key = "nvidia.com/gpu", value = "true", effect = "NoSchedule" }]
     #   },
     #   {
-    #     # Between 1 and 5 nodes; node_count is the size the pool starts with.
+    #     # Between 1 and 5 nodes. No node_count: a new pool starts at min_nodes, then the autoscaler owns the size.
     #     name              = "cpu-pool"
     #     scaling_mode      = "automatic"
     #     min_nodes         = 1
     #     max_nodes         = 5
-    #     node_count        = 2
     #     sku_name          = "vm-small"
     #     sku_type          = "VMAAS"
     #     os_image          = "ubuntu-26"

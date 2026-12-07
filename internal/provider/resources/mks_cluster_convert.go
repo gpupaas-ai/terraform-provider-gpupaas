@@ -488,6 +488,9 @@ func overlayNodeGroup(base apiv1.MKSNodeGroup, in mksGroupInput, before *mksGrou
 			if wasAutomatic { // the bounds changed under the current size
 				sc.Desired = min(max(sc.Desired, sc.Min), sc.Max)
 			}
+		case !wasAutomatic:
+			// No node_count: a new automatic pool starts at min_nodes, which is what the platform does with it.
+			sc.Desired = sc.Min
 		}
 	default:
 		if wasAutomatic {
@@ -1146,8 +1149,14 @@ func mksClusterModelFromServer(base mksResourceModel, srv *apiv1.MKSCluster, nod
 			pool.MinNodes, pool.MaxNodes = types.Int64Value(int64(sc.Min)), types.Int64Value(int64(sc.Max))
 			// node_count is the initial size: the autoscaler moves the size inside the bounds, and that is
 			// not a change to configure away. A size outside the bounds is reported as it is.
-			if !importing && !prior.NodeCount.IsNull() && !prior.NodeCount.IsUnknown() && (sc.Desired == 0 || sc.Desired >= sc.Min && sc.Desired <= sc.Max) {
-				pool.NodeCount = prior.NodeCount
+			// A pool configured without node_count has none in the state either: the platform's size is not Terraform's.
+			if !importing && (sc.Desired == 0 || sc.Desired >= sc.Min && sc.Desired <= sc.Max) {
+				switch {
+				case prior.NodeCount.IsNull():
+					pool.NodeCount = types.Int64Null()
+				case !prior.NodeCount.IsUnknown():
+					pool.NodeCount = prior.NodeCount
+				}
 			}
 		}
 		spec.WorkerPools = append(spec.WorkerPools, pool)
