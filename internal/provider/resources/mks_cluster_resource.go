@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"sort"
 	"strings"
 	"time"
 
@@ -563,20 +564,29 @@ func (r *mksClusterResource) Update(ctx context.Context, req resource.UpdateRequ
 	// A pool added in this update needs the same defaults a new cluster gets; groups the cluster
 	// already has keep what it holds.
 	fillProfileDefaults(&obj.Spec, r.readClusterProfile(ctx, project, plan.Spec.ProfileName.ValueString()), r.sshKeyExists(ctx, project, workspace), &current.Spec)
-	// A blueprint change has an API of its own, the one the console uses (POST .../upgrade): sent through the apply it
-	// is not an upgrade. It runs first and alone; whatever else changed in this update is sent after it, against the
-	// cluster as the upgrade left it.
-	if up, ok := blueprintUpgrade(obj.Spec.Blueprint, current.Spec.Blueprint); ok {
+	// A Kubernetes version or blueprint change has an API of its own, the one the console uses (POST .../upgrade): sent
+	// through the apply it is not an upgrade. The upgrades run first, one at a time, each against the cluster as the
+	// one before left it: the control plane (with the blueprint) and then the worker pools that move. Whatever else
+	// changed in this update is sent after them.
+	for _, up := range clusterUpgrades(obj.Spec, current.Spec) {
 		if _, uerr := clusters.Upgrade(ctx, name, up); uerr != nil {
-			handleAPIError(&resp.Diagnostics, uerr, "Upgrade mks cluster blueprint", nil)
+			handleAPIError(&resp.Diagnostics, uerr, "Upgrade mks cluster", nil)
 			return
 		}
-		done, werr := typed.WaitForMKSCluster(ctx, clusters, name, typed.MKSWaitOptions{Interval: pollInterval, Done: blueprintUpgradeDone(*obj.Spec.Blueprint), Stable: mksStableRunning})
+		done, werr := typed.WaitForMKSCluster(ctx, clusters, name, typed.MKSWaitOptions{Interval: pollInterval, Done: upgradeDone(up), Stable: mksStableRunning})
+		if werr == nil && up.Scope == apiv1.MKSUpgradeScopeNodePools {
+			// A pool-only upgrade leaves the cluster RUNNING: wait on the pools themselves.
+			moved := map[string]string{}
+			for _, pool := range up.NodePools {
+				moved[pool] = up.K8sVersion
+			}
+			werr = waitForPoolVersions(ctx, clusters, name, moved)
+		}
 		if werr != nil {
 			if done != nil {
 				resp.Diagnostics.Append(resp.State.Set(ctx, mksClusterModelFromServer(state, done, nil, false))...)
 			}
-			r.addMKSFailure(ctx, &resp.Diagnostics, "Cluster blueprint upgrade failed", project, workspace, name, werr)
+			r.addMKSFailure(ctx, &resp.Diagnostics, "Cluster upgrade failed", project, workspace, name, werr)
 			return
 		}
 		fresh, gerr := clusters.Get(ctx, name, gpupaas.GetOptions{})
@@ -799,16 +809,53 @@ func blueprintUpgrade(want, have *apiv1.MKSBlueprint) (apiv1.MKSUpgradeRequest, 
 	return apiv1.MKSUpgradeRequest{Blueprint: want.Name, BlueprintVersion: want.Version}, true
 }
 
-// blueprintUpgradeDone is satisfied when the cluster runs again with the wanted blueprint. A version of "latest" is
-// resolved by the platform, so it is matched by name only.
-func blueprintUpgradeDone(want apiv1.MKSBlueprint) func(*apiv1.MKSCluster) (bool, error) {
+// clusterUpgrades lists the upgrade requests a spec change needs, in the order to send them. The first moves the
+// control plane (scope control plane, so the pools stay where they are) and carries a changed blueprint; a blueprint
+// change alone is sent without a version. Then one request per target version moves the worker pools that name it.
+func clusterUpgrades(want, have apiv1.MKSClusterSpec) []apiv1.MKSUpgradeRequest {
+	var ups []apiv1.MKSUpgradeRequest
+	up, bpChanged := blueprintUpgrade(want.Blueprint, have.Blueprint)
+	cpMoved := want.KubernetesVersion != "" && have.KubernetesVersion != "" && !sameK8sVersion(want.KubernetesVersion, have.KubernetesVersion)
+	if cpMoved {
+		up.K8sVersion = want.KubernetesVersion
+		up.Scope = apiv1.MKSUpgradeScopeControlPlane
+	}
+	if cpMoved || bpChanged {
+		ups = append(ups, up)
+	}
+	byVersion := map[string][]string{}
+	for pool, version := range poolVersionsMoved(want, have) {
+		byVersion[version] = append(byVersion[version], pool)
+	}
+	versions := make([]string, 0, len(byVersion))
+	for v := range byVersion {
+		versions = append(versions, v)
+	}
+	sort.Strings(versions)
+	for _, v := range versions {
+		pools := byVersion[v]
+		sort.Strings(pools)
+		ups = append(ups, apiv1.MKSUpgradeRequest{K8sVersion: v, Scope: apiv1.MKSUpgradeScopeNodePools, NodePools: pools})
+	}
+	return ups
+}
+
+// upgradeDone is satisfied when the cluster runs again with what the request asked for. A blueprint version of
+// "latest" is resolved by the platform, so it is matched by name only. A pool-only request changes nothing the
+// cluster spec shows: the pools are waited on separately.
+func upgradeDone(want apiv1.MKSUpgradeRequest) func(*apiv1.MKSCluster) (bool, error) {
 	return func(obj *apiv1.MKSCluster) (bool, error) {
 		if obj.Status.Failed() {
 			return typed.MKSClusterRunning(obj)
 		}
-		bp := obj.Spec.Blueprint
-		if bp == nil || bp.Name != want.Name || (want.Version != "" && want.Version != "latest" && bp.Version != want.Version) {
+		if want.Scope != apiv1.MKSUpgradeScopeNodePools && want.K8sVersion != "" && !sameK8sVersion(want.K8sVersion, obj.Spec.KubernetesVersion) {
 			return false, nil
+		}
+		if want.Blueprint != "" {
+			bp := obj.Spec.Blueprint
+			if bp == nil || bp.Name != want.Blueprint || (want.BlueprintVersion != "" && want.BlueprintVersion != "latest" && bp.Version != want.BlueprintVersion) {
+				return false, nil
+			}
 		}
 		return typed.MKSClusterRunning(obj)
 	}

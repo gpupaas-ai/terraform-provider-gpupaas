@@ -165,3 +165,58 @@ func TestAccMKSCluster_poolVersionsFollowTheNameNotThePosition(t *testing.T) {
 		},
 	})
 }
+
+// A Kubernetes version change is an upgrade: the control plane goes through the upgrade API with the control plane
+// scope, and each pool that moves through it with the node pools scope. None of it is sent through the apply POST.
+func TestAccMKSCluster_versionChangeUsesTheUpgradeAPI(t *testing.T) {
+	srv := poolVersionMock(t)
+	var upgrades, applies int
+	snapshot := func() { upgrades, applies = countUpgrades(srv), countMKS(srv, "POST ")-countUpgrades(srv) }
+	expect := func(wantUpgrades int) resource.TestCheckFunc {
+		return func(_ *terraform.State) error {
+			if n := countUpgrades(srv) - upgrades; n != wantUpgrades {
+				return fmt.Errorf("%d upgrade calls, want %d (requests: %v)", n, wantUpgrades, srv.Requests())
+			}
+			if n := countMKS(srv, "POST ") - countUpgrades(srv) - applies; n != 0 {
+				return fmt.Errorf("the version change was also sent through the apply POST (%d applies)", n)
+			}
+			return nil
+		}
+	}
+	resource.Test(t, resource.TestCase{
+		ProtoV6ProviderFactories: protoFactories(),
+		CheckDestroy:             checkMKSGone(srv),
+		Steps: []resource.TestStep{
+			{Config: versionedPoolsConfig(srv.URL, "1.35", poolAt("a", ""), poolAt("b", ""))},
+			{
+				// The control plane alone: one upgrade call, the pools stay.
+				PreConfig: snapshot,
+				Config:    versionedPoolsConfig(srv.URL, "1.36", poolAt("a", ""), poolAt("b", "")),
+				Check:     resource.ComposeAggregateTestCheckFunc(expect(1), versionsOnAPI(srv, "v1.36.4", map[string]string{"a": "v1.35.4", "b": "v1.35.4"})),
+			},
+			{
+				// One pool: one upgrade call.
+				PreConfig: snapshot,
+				Config:    versionedPoolsConfig(srv.URL, "1.36", poolAt("a", "1.36"), poolAt("b", "")),
+				Check:     resource.ComposeAggregateTestCheckFunc(expect(1), versionsOnAPI(srv, "v1.36.4", map[string]string{"a": "v1.36.4", "b": "v1.35.4"})),
+			},
+			{
+				PreConfig: snapshot,
+				Config:    versionedPoolsConfig(srv.URL, "1.36", poolAt("a", "1.36"), poolAt("b", "1.36")),
+				Check:     expect(1),
+			},
+			{
+				// Control plane and both pools in one apply: the control plane first, then the pools together.
+				PreConfig: snapshot,
+				Config:    versionedPoolsConfig(srv.URL, "1.37", poolAt("a", "1.37"), poolAt("b", "1.37")),
+				Check:     resource.ComposeAggregateTestCheckFunc(expect(2), versionsOnAPI(srv, "v1.37.4", map[string]string{"a": "v1.37.4", "b": "v1.37.4"})),
+			},
+			{
+				// The same configuration again does nothing.
+				PreConfig: snapshot,
+				Config:    versionedPoolsConfig(srv.URL, "1.37", poolAt("a", "1.37"), poolAt("b", "1.37")),
+				Check:     expect(0),
+			},
+		},
+	})
+}

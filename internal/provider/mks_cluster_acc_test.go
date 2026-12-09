@@ -140,15 +140,15 @@ func TestAccMKSCluster_lifecycle(t *testing.T) {
 		Steps: []resource.TestStep{
 			{
 				// Create provisions the cluster and waits until it runs.
-				Config: clusterConfig(srv.URL, "1.36", "", ""),
+				Config: clusterConfig(srv.URL, "1.35", "", ""),
 				Check: resource.ComposeAggregateTestCheckFunc(
 					resource.TestCheckResourceAttr(mksAddr, "id", "system-catalog/ws/c1"),
 					resource.TestCheckResourceAttr(mksAddr, "status.phase", "running"),
 					resource.TestCheckResourceAttr(mksAddr, "status.status", "MKS_CLUSTER_STATUS_RUNNING"),
 					resource.TestCheckResourceAttr(mksAddr, "status.cluster_id", "c1"),
 					// The configured short version is kept; the exact one the cluster runs is reported.
-					resource.TestCheckResourceAttr(mksAddr, "spec.kubernetes_version", "1.36"),
-					resource.TestCheckResourceAttr(mksAddr, "status.kubernetes_version", "v1.36.4"),
+					resource.TestCheckResourceAttr(mksAddr, "spec.kubernetes_version", "1.35"),
+					resource.TestCheckResourceAttr(mksAddr, "status.kubernetes_version", "v1.35.4"),
 					// Defaults the platform fills in come back as computed values.
 					resource.TestCheckResourceAttr(mksAddr, "spec.location", "default-dc"),
 					resource.TestCheckResourceAttr(mksAddr, "spec.networking.cni_name", "Calico"),
@@ -170,7 +170,7 @@ func TestAccMKSCluster_lifecycle(t *testing.T) {
 			},
 			{
 				// Add a worker pool: an update, not a new cluster.
-				Config: clusterConfig(srv.URL, "1.36", "    worker_pools = ["+pool("pool-a", 2)+"]", ""),
+				Config: clusterConfig(srv.URL, "1.35", "    worker_pools = ["+pool("pool-a", 2)+"]", ""),
 				Check: resource.ComposeAggregateTestCheckFunc(
 					resource.TestCheckResourceAttr(mksAddr, "spec.worker_pools.#", "1"),
 					resource.TestCheckResourceAttr(mksAddr, "spec.worker_pools.0.name", "pool-a"),
@@ -187,7 +187,7 @@ func TestAccMKSCluster_lifecycle(t *testing.T) {
 			},
 			{
 				// Resize the pool and tag the cluster.
-				Config: clusterConfig(srv.URL, "1.36", "    worker_pools = ["+pool("pool-a", 1)+"]\n    tags = { team = \"ml\" }", ""),
+				Config: clusterConfig(srv.URL, "1.35", "    worker_pools = ["+pool("pool-a", 1)+"]\n    tags = { team = \"ml\" }", ""),
 				Check: resource.ComposeAggregateTestCheckFunc(
 					resource.TestCheckResourceAttr(mksAddr, "spec.worker_pools.0.node_count", "1"),
 					resource.TestCheckResourceAttr(mksAddr, "spec.tags.team", "ml"),
@@ -195,13 +195,13 @@ func TestAccMKSCluster_lifecycle(t *testing.T) {
 				),
 			},
 			{
-				// Upgrade by changing the version.
-				Config: clusterConfig(srv.URL, "1.35", "    worker_pools = ["+pool("pool-a", 1)+"]\n    tags = { team = \"ml\" }", ""),
+				// Upgrade by changing the version: one minor version up, through the upgrade API.
+				Config: clusterConfig(srv.URL, "1.36", "    worker_pools = ["+pool("pool-a", 1)+"]\n    tags = { team = \"ml\" }", ""),
 				Check: resource.ComposeAggregateTestCheckFunc(
-					resource.TestCheckResourceAttr(mksAddr, "spec.kubernetes_version", "1.35"),
-					resource.TestMatchResourceAttr(mksAddr, "status.kubernetes_version", regexp.MustCompile(`^v1\.35\.`)),
+					resource.TestCheckResourceAttr(mksAddr, "spec.kubernetes_version", "1.36"),
+					resource.TestMatchResourceAttr(mksAddr, "status.kubernetes_version", regexp.MustCompile(`^v1\.36\.`)),
 					checkCluster(srv, func(c *apiv1.MKSCluster) error {
-						if !strings.HasPrefix(c.Spec.KubernetesVersion, "v1.35") {
+						if !strings.HasPrefix(c.Spec.KubernetesVersion, "v1.36") {
 							return fmt.Errorf("API version = %s", c.Spec.KubernetesVersion)
 						}
 						return nil
@@ -210,7 +210,7 @@ func TestAccMKSCluster_lifecycle(t *testing.T) {
 			},
 			{
 				// Remove the pool and the tag again.
-				Config: clusterConfig(srv.URL, "1.35", "", ""),
+				Config: clusterConfig(srv.URL, "1.36", "", ""),
 				Check: resource.ComposeAggregateTestCheckFunc(
 					resource.TestCheckResourceAttr(mksAddr, "spec.worker_pools.#", "0"),
 					resource.TestCheckNoResourceAttr(mksAddr, "spec.tags.team"),
