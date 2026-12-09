@@ -353,21 +353,16 @@ func decodeConfig(ctx context.Context, cfg tfsdk.Config, target any) diag.Diagno
 	return tfsdk.Config{Raw: raw, Schema: cfg.Schema}.Get(ctx, target)
 }
 
-// planCredentialPending reports whether a login credential under `spec` may still become known during apply:
-// the whole spec object is unknown, or one of the named attributes is. decodePlan reads an unknown value as null, and
-// reading an attribute below an unknown object returns null (not unknown), so the plan has to be asked at both levels.
-func planCredentialPending(ctx context.Context, plan tfsdk.Plan, attrs ...string) bool {
-	var spec types.Object
-	if plan.GetAttribute(ctx, path.Root("spec"), &spec).HasError() || spec.IsUnknown() {
-		return true
+// requireSSHKey refuses to create a machine without an SSH key. It runs in Create, not in ModifyPlan: a plan cannot tell
+// a destroy from a create, and `destroy` plans every resource in the configuration, so a check made at plan time
+// blocked the destroy of the resources that are in state whenever the configuration held a VM that is not.
+func requireSSHKey(diags *diag.Diagnostics, what string, sshKey types.String) {
+	if set(sshKey) {
+		return
 	}
-	for _, name := range attrs {
-		var v types.String
-		if plan.GetAttribute(ctx, path.Root("spec").AtName(name), &v).HasError() || v.IsUnknown() {
-			return true
-		}
-	}
-	return false
+	diags.AddAttributeError(path.Root("spec"), "Missing authentication method",
+		"spec.ssh_key is not set. "+what+" needs an SSH key to be able to log in, so the platform cannot create it without one. "+
+			"Set spec.ssh_key to the name of an SSH key of the workspace, for example ssh_key = \"my-key\" (create one with gpupaas_ssh_key).")
 }
 
 // planListPending reports whether the list at the given path is unknown in the plan, or sits below an unknown object.

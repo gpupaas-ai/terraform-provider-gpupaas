@@ -466,8 +466,9 @@ resource "gpupaas_bare_metal_instance" "b" {
   }
 }
 `, testProject, bmWorkspace),
-			PlanOnly:    true,
-			ExpectError: regexp.MustCompile(`(?s)Unsupported attribute|Invalid Attribute|user_password`),
+			// Terraform drops an attribute the schema does not have from an object value, so the password is ignored
+			// and a bare-metal instance with only a password has no way to log in: the create is refused before the API is called.
+			ExpectError: regexp.MustCompile(`Missing authentication method`),
 		}},
 	})
 }
@@ -518,7 +519,6 @@ func TestAccBareMetal_planTimeValidation(t *testing.T) {
 		{"datacenter typo", noip(`    datacenter = "dc3"`), `Did you mean "dc`},
 		{"public ip", noip("    assign_public_ip = true"), `does not assign public IPs`},
 		{"contract term", bmConfig(srv.URL, "    contract_term = 7", ""), `offers these contract terms (months): 12, 36; got 7`},
-		{"no way to log in", strings.Replace(bmConfig(srv.URL, "", ""), `ssh_key = "mine"`, "", 1), `Missing authentication method`},
 		{"desired action", bmConfig(srv.URL, "", `  desired_action = "explode"`), `value must be one of`},
 	}
 	var steps []resource.TestStep

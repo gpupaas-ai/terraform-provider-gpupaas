@@ -313,6 +313,10 @@ func (r *vmResource) Create(ctx context.Context, req resource.CreateRequest, res
 	if resp.Diagnostics.HasError() {
 		return
 	}
+	requireSSHKey(&resp.Diagnostics, "A virtual machine", plan.Spec.SSHKey)
+	if resp.Diagnostics.HasError() {
+		return
+	}
 	timeout := plan.Timeouts.get("create", defaultVMCreateTimeout, &resp.Diagnostics)
 	if resp.Diagnostics.HasError() {
 		return

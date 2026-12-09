@@ -299,6 +299,10 @@ func (r *bareMetalResource) Create(ctx context.Context, req resource.CreateReque
 	if resp.Diagnostics.HasError() {
 		return
 	}
+	requireSSHKey(&resp.Diagnostics, "A bare-metal instance", plan.Spec.SSHKey)
+	if resp.Diagnostics.HasError() {
+		return
+	}
 	timeout := plan.Timeouts.get("create", defaultBareMetalCreateTimeout, &resp.Diagnostics)
 	if resp.Diagnostics.HasError() {
 		return

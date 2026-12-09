@@ -631,8 +631,9 @@ resource "gpupaas_virtual_machine" "v" {
   }
 }
 `, testProject, vmWorkspace),
-			PlanOnly:    true,
-			ExpectError: regexp.MustCompile(`(?s)Unsupported attribute|Invalid Attribute|guest_password`),
+			// Terraform drops an attribute the schema does not have from an object value, so the password is ignored
+			// and a VM with only a password has no way to log in: the create is refused before the API is called.
+			ExpectError: regexp.MustCompile(`Missing authentication method`),
 		}},
 	})
 }
@@ -699,7 +700,6 @@ func TestAccVM_planTimeValidation(t *testing.T) {
 		{"gpu count on a cpu sku", noPreset("vm-small", "    cpu_count = \"3\"\n    memory = \"3\"\n    gpu_count = \"1\""), `is not a GPU SKU`},
 		{"gpu count alone", noPreset("vm-gpu", `    gpu_count = "1"`), `cpu_count and memory go together`},
 		{"public ip off on an always sku", with("vm-always", "    assign_public_ip = false"), `always assigns a public IP`},
-		{"no way to log in", strings.Replace(vmConfig(srv.URL, "", ""), `ssh_key = "mine"`, "", 1), `Missing authentication method`},
 		{"desired action", vmConfig(srv.URL, "", `  desired_action = "explode"`), `value must be one of`},
 	}
 	var steps []resource.TestStep
