@@ -411,6 +411,21 @@ func TestAccMKSCluster_provisionFailureShowsOnlyThePlatformReason(t *testing.T) 
 	})
 }
 
+// A failed create leaves the cluster tainted, and a plain apply would destroy it and create it again: the error says so
+// and names the way to retry in place (untaint, a new redeploy_trigger).
+func TestAccMKSCluster_provisionFailureExplainsTheTaint(t *testing.T) {
+	srv, _ := newMKSMock(t, clusterapi.Options{})
+	srv.FailProvision = func(string) string { return "Couldn't provision cluster c1 because a node failed to provision." }
+	resource.Test(t, resource.TestCase{
+		ProtoV6ProviderFactories: protoFactories(),
+		CheckDestroy:             checkMKSGone(srv),
+		Steps: []resource.TestStep{{
+			Config:      clusterConfig(srv.URL, "1.36", "", ""),
+			ExpectError: regexp.MustCompile(`(?s)tainted.*plain\s+apply\s+would\s+destroy.*untaint.*redeploy_trigger`),
+		}},
+	})
+}
+
 func TestAccMKSCluster_provisionFailureDoesNotShowTheClusterWorkflowCause(t *testing.T) {
 	// Before any node exists the cause is on the cluster's own instance (live example on QC: "no healthy agents found").
 	// It is internal and not shown; the cluster's own reason is (RC-58063).
@@ -619,6 +634,86 @@ data "gpupaas_kubernetes_cluster_kubeconfig" "k" {
 					resource.TestCheckResourceAttr("data.gpupaas_kubernetes_cluster_kubeconfig.k", "id", "system-catalog/ws/c1"),
 					resource.TestMatchResourceAttr("data.gpupaas_kubernetes_cluster_kubeconfig.k", "kubeconfig", regexp.MustCompile(`(?s)kind: Config.*current-context: c1`)),
 				),
+			},
+		},
+	})
+}
+
+func countRedeploys(srv *clusterapi.Server) int {
+	n := 0
+	for _, r := range srv.Requests() {
+		if strings.HasPrefix(r, "POST ") && strings.Contains(strings.SplitN(r, "?", 2)[0], "/redeploy") {
+			n++
+		}
+	}
+	return n
+}
+
+// A cluster the platform holds in ERROR is retried through the platform's own redeploy route when redeploy_trigger
+// changes and nothing else does: no full apply is sent.
+func TestAccMKSCluster_redeployTriggerUsesTheRedeployRoute(t *testing.T) {
+	srv, _ := newMKSMock(t, clusterapi.Options{})
+	var failing atomic.Bool
+	srv.FailProvision = func(string) string {
+		if failing.Load() {
+			return "Couldn't provision cluster c1 because a node failed to provision."
+		}
+		return ""
+	}
+	grown := "    worker_pools = [" + pool("w", 1) + "]"
+	var redeploys, applies int
+	snapshot := func() { redeploys, applies = countRedeploys(srv), countMKS(srv, "POST ")-countRedeploys(srv) }
+	resource.Test(t, resource.TestCase{
+		ProtoV6ProviderFactories: protoFactories(),
+		CheckDestroy:             checkMKSGone(srv),
+		Steps: []resource.TestStep{
+			{Config: clusterConfig(srv.URL, "1.36", "", "")},
+			{
+				// An update that ends in ERROR on the platform.
+				PreConfig:   func() { failing.Store(true) },
+				Config:      clusterConfig(srv.URL, "1.36", grown, ""),
+				ExpectError: errRe(`node failed to provision`),
+			},
+			{
+				PreConfig: func() { failing.Store(false); snapshot() },
+				Config:    clusterConfig(srv.URL, "1.36", grown, `  redeploy_trigger = "r1"`),
+				Check: resource.ComposeAggregateTestCheckFunc(
+					resource.TestCheckResourceAttr("gpupaas_kubernetes_cluster.c", "status.phase", "running"),
+					func(_ *terraform.State) error {
+						if n := countRedeploys(srv) - redeploys; n != 1 {
+							return fmt.Errorf("%d redeploy calls, want 1 (requests: %v)", n, srv.Requests())
+						}
+						if n := countMKS(srv, "POST ") - countRedeploys(srv) - applies; n != 0 {
+							return fmt.Errorf("the redeploy was also sent through the apply POST (%d applies)", n)
+						}
+						return nil
+					}),
+			},
+		},
+	})
+}
+
+// The redeploy route is allowed from ERROR or DEGRADED only: on a RUNNING cluster the trigger is sent as the full
+// update, as before.
+func TestAccMKSCluster_redeployTriggerOnARunningClusterFallsBackToTheUpdate(t *testing.T) {
+	srv, _ := newMKSMock(t, clusterapi.Options{})
+	var applies int
+	resource.Test(t, resource.TestCase{
+		ProtoV6ProviderFactories: protoFactories(),
+		CheckDestroy:             checkMKSGone(srv),
+		Steps: []resource.TestStep{
+			{Config: clusterConfig(srv.URL, "1.36", "", "")},
+			{
+				PreConfig: func() { applies = countMKS(srv, "POST ") - countRedeploys(srv) },
+				Config:    clusterConfig(srv.URL, "1.36", "", `  redeploy_trigger = "r1"`),
+				Check: resource.ComposeAggregateTestCheckFunc(
+					resource.TestCheckResourceAttr("gpupaas_kubernetes_cluster.c", "status.phase", "running"),
+					func(_ *terraform.State) error {
+						if n := countMKS(srv, "POST ") - countRedeploys(srv) - applies; n != 1 {
+							return fmt.Errorf("%d apply POSTs, want 1 (requests: %v)", n, srv.Requests())
+						}
+						return nil
+					}),
 			},
 		},
 	})

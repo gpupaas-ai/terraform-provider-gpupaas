@@ -345,12 +345,30 @@ func (t *mksTimeoutsModel) get(kind string, def time.Duration, diags *diag.Diagn
 // addMKSFailure turns a failed run into a Terraform error with the status and the platform's reason. The workflow
 // errors and logs behind the cluster are internal and are not shown (RC-58063).
 func (r *mksClusterResource) addMKSFailure(ctx context.Context, diags *diag.Diagnostics, summary, project, workspace, cluster string, err error) {
+	r.addMKSFailureHint(ctx, diags, summary, project, workspace, cluster, err, "")
+}
+
+// clusterTaintedHint is added to a failed create, which leaves the cluster in the state as tainted: the next apply
+// would destroy and create it again, and an untaint with a new redeploy_trigger is the way to retry in place.
+const clusterTaintedHint = "The cluster exists and is tracked in the state as tainted, so a plain apply would destroy it and create it again. " +
+	"To retry without destroying it, untaint it (`terraform untaint <address>` or `tofu untaint <address>`), set or change `redeploy_trigger`, and apply: " +
+	"the platform starts provisioning the cluster again from its stored spec. To start over, run destroy."
+
+// clusterRedeployHint is added to a failed redeploy: the state keeps the previous redeploy_trigger, so the next
+// plan shows the redeploy again.
+const clusterRedeployHint = "The state keeps the previous `redeploy_trigger`, so the next plan shows the redeploy again: apply to retry it, or change `redeploy_trigger` to a new value. To start over, run destroy."
+
+// addMKSFailureHint is addMKSFailure with a paragraph of advice after the platform's reason.
+func (r *mksClusterResource) addMKSFailureHint(ctx context.Context, diags *diag.Diagnostics, summary, project, workspace, cluster string, err error, hint string) {
+	detail := err.Error()
 	var failed *typed.MKSClusterFailedError
-	if !errors.As(err, &failed) {
-		diags.AddError(summary, err.Error())
-		return
+	if errors.As(err, &failed) {
+		detail = fmt.Sprintf("Status %q after %q: %s", failed.Phase, failed.Action, failed.Reason)
 	}
-	diags.AddError(summary, fmt.Sprintf("Status %q after %q: %s", failed.Phase, failed.Action, failed.Reason))
+	if hint != "" {
+		detail += "\n\n" + hint
+	}
+	diags.AddError(summary, detail)
 }
 
 // updateDone completes an update when the cluster is RUNNING with the requested spec and the
@@ -486,8 +504,8 @@ func (r *mksClusterResource) Create(ctx context.Context, req resource.CreateRequ
 			// The platform stores the cluster (in ERROR) even when starting its provisioning
 			// fails. Keep it in state so that a destroy removes it instead of leaving it behind.
 			resp.Diagnostics.Append(resp.State.Set(ctx, mksClusterModelFromServer(plan, kept, nil, false))...)
-			resp.Diagnostics.AddError("Create mks cluster failed", fmt.Sprintf("%s\n\nThe platform kept the cluster in status %q (%s). It is tracked in the Terraform state as tainted: fix the cause and apply again, or run terraform destroy to remove it.",
-				err.Error(), kept.Status.Phase(), kept.Status.Reason))
+			resp.Diagnostics.AddError("Create mks cluster failed", fmt.Sprintf("%s\n\nThe platform kept the cluster in status %q (%s). %s",
+				err.Error(), kept.Status.Phase(), kept.Status.Reason, clusterTaintedHint))
 			return
 		}
 		handleAPIError(&resp.Diagnostics, err, "Create mks cluster", nil)
@@ -502,7 +520,7 @@ func (r *mksClusterResource) Create(ctx context.Context, req resource.CreateRequ
 		resp.Diagnostics.Append(resp.State.Set(ctx, mksClusterModelFromServer(plan, done, nil, false))...)
 	}
 	if err != nil {
-		r.addMKSFailure(ctx, &resp.Diagnostics, "Cluster provisioning failed", project, workspace, name, err)
+		r.addMKSFailureHint(ctx, &resp.Diagnostics, "Cluster provisioning failed", project, workspace, name, err, clusterTaintedHint)
 		return
 	}
 	resp.Diagnostics.Append(resp.State.Set(ctx, mksClusterModelFromServer(plan, done, r.nodesOf(ctx, project, name), false))...)
@@ -634,6 +652,30 @@ func (r *mksClusterResource) Update(ctx context.Context, req resource.UpdateRequ
 			return
 		case !metadataRouteMissing(err):
 			handleAPIError(&resp.Diagnostics, err, "Update mks cluster metadata", nil)
+			return
+		}
+	}
+	// A redeploy asked for with nothing else changed goes to the platform's own redeploy route (the one the UI uses):
+	// it starts provisioning again from the stored spec. When the spec changed too, the full update below carries both.
+	// The route is allowed only from ERROR or DEGRADED: from any other state the full update is sent instead.
+	if ph := current.Status.Phase(); redeploy && sameRequest(obj, current) && (ph == apiv1.MKSPhaseError || ph == apiv1.MKSPhaseDegraded) {
+		stored, err := clusters.Redeploy(ctx, name)
+		var apiErr *gpupaas.APIError
+		switch {
+		case err == nil:
+			resp.Diagnostics.Append(resp.State.Set(ctx, mksClusterModelFromServer(interim, stored, nil, false))...)
+			done, werr := typed.WaitForMKSCluster(ctx, clusters, name, typed.MKSWaitOptions{Interval: pollInterval, Done: typed.MKSClusterRunning, Stable: 2})
+			if done != nil {
+				resp.Diagnostics.Append(resp.State.Set(ctx, mksClusterModelFromServer(interim, done, nil, false))...)
+			}
+			if werr != nil {
+				r.addMKSFailureHint(ctx, &resp.Diagnostics, "Cluster redeploy failed", project, workspace, name, werr, clusterRedeployHint)
+				return
+			}
+			resp.Diagnostics.Append(resp.State.Set(ctx, mksClusterModelFromServer(plan, done, r.nodesOf(ctx, project, name), false))...)
+			return
+		case !(errors.As(err, &apiErr) && apiErr.StatusCode == http.StatusPreconditionFailed):
+			handleAPIError(&resp.Diagnostics, err, "Redeploy mks cluster", nil)
 			return
 		}
 	}
