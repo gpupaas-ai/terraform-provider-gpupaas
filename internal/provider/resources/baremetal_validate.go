@@ -76,6 +76,10 @@ func (r *bareMetalResource) ModifyPlan(ctx context.Context, req resource.ModifyP
 	if resp.Diagnostics.HasError() {
 		return
 	}
+	if req.State.Raw.IsNull() && strings.EqualFold(normalizedActionValue(plan.DesiredAction), "reinstall_os") {
+		resp.Diagnostics.AddAttributeError(path.Root("desired_action"), "Nothing to reinstall",
+			"`reinstall_os` reinstalls the operating system of a machine that exists: it wipes the machine's disks and installs `spec.image` again. Create the machine first, then set `desired_action = \"reinstall_os\"` and apply.")
+	}
 	var prior *bareMetalSpecModel
 	if !req.State.Raw.IsNull() {
 		var state bareMetalResourceModel

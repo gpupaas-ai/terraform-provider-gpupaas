@@ -50,7 +50,7 @@ const bareMetalStableRunning = 2
 // not started its teardown before that counts as a failed delete.
 const bareMetalStaleFailed = 8
 
-var bareMetalDesiredActions = []string{"none", "start", "stop", "reboot", "power_cycle", "power_reset"}
+var bareMetalDesiredActions = []string{"none", "start", "stop", "reboot", "power_cycle", "power_reset", "reinstall_os"}
 
 // bareMetalAPIAction maps a desired_action value to the action name the API expects. The platform
 // lists "Power cycle" and "Power reset" for BCM bare-metal SKUs and refuses "reboot" there.
@@ -60,6 +60,8 @@ func bareMetalAPIAction(action string) string {
 		return "Power cycle"
 	case "power_reset":
 		return "Power reset"
+	case "reinstall_os":
+		return "Reinstall OS"
 	}
 	return action
 }
@@ -104,7 +106,7 @@ func (r *bareMetalResource) Schema(_ context.Context, _ resource.SchemaRequest, 
 					},
 					"image": schema.StringAttribute{
 						Required:            true,
-						MarkdownDescription: "Operating system image, one of the SKU's images. Changing it replaces the machine (the platform reinstalls an OS only through its `Reinstall OS` action).",
+						MarkdownDescription: "Operating system image, one of the SKU's images. Changing it replaces the machine; to reinstall the same image in place, set `desired_action = \"reinstall_os\"`.",
 						PlanModifiers:       []planmodifier.String{stringplanmodifier.RequiresReplace()},
 					},
 					"ssh_key": schema.StringAttribute{
@@ -172,7 +174,7 @@ func (r *bareMetalResource) Schema(_ context.Context, _ resource.SchemaRequest, 
 			"desired_action": schema.StringAttribute{
 				Optional: true,
 				MarkdownDescription: "A power action to run on the machine: `start`, `stop`, `power_cycle` (force power off and back on), " +
-					"`power_reset` (reset the hardware power state) or `reboot`. " +
+					"`power_reset` (reset the hardware power state), `reboot`, or `reinstall_os` (reinstall the operating system from `image`: it wipes the machine's disks, it needs an existing machine, and it runs when the value changes, so set `none` and then `reinstall_os` again to repeat it). " +
 					"`start` and `stop` run only when the machine is not already in that power state; the other actions run when the value changes. An action runs during an apply that changes `desired_action`; Terraform does not undo a power change made outside Terraform. If an action fails, an error leaves the previous value in the state so the next apply retries it; on create it is only a warning, so the machine is not tainted. " +
 					"The platform decides which actions a machine accepts: its environment template lists them (the BCM node-provision template offers `start`, `stop`, `Power cycle`, `Power reset`, `Reinstall OS` and `Replace Instance`, and refuses `reboot`). When an action is refused the error lists what is accepted. " +
 					"Leave unset or `none` to do nothing.",
@@ -492,7 +494,12 @@ func (r *bareMetalResource) applyDesiredAction(ctx context.Context, machines typ
 	defer cancel()
 	name := plan.Metadata.Name.ValueString()
 	apiAction := bareMetalAPIAction(action)
-	if _, err := machines.Action(actx, name, apiAction, map[string]any{}); err != nil {
+	payload := map[string]any{}
+	if action == "reinstall_os" {
+		// The OS is reinstalled from the image of the spec. Changing `image` itself still replaces the machine.
+		payload["image"] = plan.Spec.Image.ValueString()
+	}
+	if _, err := machines.Action(actx, name, apiAction, payload); err != nil {
 		handleAPIError(diags, err, fmt.Sprintf("Run action %q", apiAction), nil)
 		return nil, false
 	}
