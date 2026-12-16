@@ -185,7 +185,7 @@ func (r *vmResource) Schema(_ context.Context, _ resource.SchemaRequest, resp *r
 			"desired_action": schema.StringAttribute{
 				Optional: true,
 				MarkdownDescription: "A power action to run on the VM: `start`, `stop` or `reboot`. " +
-					"`start` and `stop` run only when the VM is not already in that power state; `reboot` runs when the value changes. An action runs during an apply that changes `desired_action`; Terraform does not undo a power change made outside Terraform. If an action fails, an error leaves the previous value in the state so the next apply retries it; on create it is only a warning, so the VM is not tainted. " +
+					"An action runs during an apply that changes `desired_action`, and `start` and `stop` are skipped when the VM is already in that power state. Any other update, such as a label edit, never runs it again, so Terraform does not undo a power change made outside Terraform; to repeat an action, set `none` and then the action again. If an action fails, an error leaves the previous value in the state so the next apply retries it; on create it is only a warning, so the VM is not tainted. " +
 					"The platform decides which actions a VM accepts (the live VM SKUs list `start`, `stop`, `reboot` and `migrate`); when an action is refused the error lists what is accepted. " +
 					"Leave unset or `none` to do nothing.",
 				Validators: []validator.String{stringvalidator.OneOf(vmDesiredActions...)},

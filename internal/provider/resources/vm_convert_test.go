@@ -124,6 +124,8 @@ func TestVMActionNeeded(t *testing.T) {
 		want                 bool
 	}{
 		{"start", "", "stopped", true}, {"start", "start", "running", false},
+		{"start", "start", "stopped", false}, {"stop", "stop", "running", false}, // edge triggered
+		{"start", "none", "stopped", true}, {"stop", "start", "stopped", false},
 		{"stop", "", "running", true}, {"stop", "stop", "stopped", false},
 		{"reboot", "", "running", true}, {"reboot", "reboot", "running", false}, {"reboot", "stop", "running", true},
 	}

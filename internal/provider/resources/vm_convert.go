@@ -299,15 +299,15 @@ func keepUnchangedNames(obj, current *apiv1.VMInstance, plan, prior MetadataMode
 	applyUpdateMetadata(&obj.Metadata, current.Metadata, plan, prior)
 }
 
-// vmActionNeeded decides whether desired_action must run. start and stop are level triggers (they run
-// when the power state differs); reboot is edge triggered (it runs when the configured value changes, or
-// on create).
+// vmActionNeeded decides whether desired_action must run. Every action is edge triggered: it runs when the
+// configured value changes (or on create), so an unrelated update never undoes a power change made outside
+// Terraform. start and stop also skip the call when the VM is already in that power state.
 func vmActionNeeded(action, priorAction, power string) bool {
 	switch action {
 	case "start":
-		return power != apiv1.VMPowerRunning
+		return action != priorAction && power != apiv1.VMPowerRunning
 	case "stop":
-		return power != apiv1.VMPowerStopped
+		return action != priorAction && power != apiv1.VMPowerStopped
 	default:
 		return action != priorAction
 	}

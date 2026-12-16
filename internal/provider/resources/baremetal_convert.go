@@ -228,15 +228,15 @@ func sameBareMetalRequest(want, current *apiv1.BareMetal) bool {
 	return w.DisplayName == c.DisplayName && w.Description == c.Description && sameStringMap(w.Labels, c.Labels) && sameStringMap(w.Annotations, c.Annotations)
 }
 
-// bareMetalActionNeeded decides whether desired_action must run. start and stop are level
-// triggers (they run when the power state differs); every other action is edge triggered (it
-// runs when the configured value changes, or on create).
+// bareMetalActionNeeded decides whether desired_action must run. Every action is edge triggered: it runs
+// when the configured value changes (or on create), so an unrelated update never undoes a power change made
+// outside Terraform. start and stop also skip the call when the machine is already in that power state.
 func bareMetalActionNeeded(action, priorAction, power string) bool {
 	switch action {
 	case "start":
-		return power != apiv1.BareMetalPowerRunning
+		return action != priorAction && power != apiv1.BareMetalPowerRunning
 	case "stop":
-		return power != apiv1.BareMetalPowerStopped
+		return action != priorAction && power != apiv1.BareMetalPowerStopped
 	default:
 		return action != priorAction
 	}

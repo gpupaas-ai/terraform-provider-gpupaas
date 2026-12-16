@@ -160,7 +160,10 @@ func TestBareMetalActionNeeded(t *testing.T) {
 		want                 bool
 	}{
 		{"start", "", "stopped", true},
-		{"start", "start", "stopped", true}, // level triggered: the machine is down
+		{"start", "start", "stopped", false}, // edge triggered: an unrelated update must not undo a manual stop
+		{"stop", "stop", "running", false},   // and must not undo a manual start
+		{"start", "none", "stopped", true},
+		{"stop", "start", "stopped", false}, // changed, but already in that state
 		{"start", "", "running", false},
 		{"stop", "", "running", true},
 		{"stop", "stop", "stopped", false},
