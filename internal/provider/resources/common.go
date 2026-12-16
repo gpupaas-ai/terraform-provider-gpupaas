@@ -4,6 +4,7 @@ package resources
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"strings"
 
@@ -402,4 +403,17 @@ func decodeState(ctx context.Context, st tfsdk.State, target any) diag.Diagnosti
 		return diags
 	}
 	return tfsdk.State{Raw: raw, Schema: st.Schema}.Get(ctx, target)
+}
+
+// deleteInUseHint returns advice to add to a failed delete when the platform says the object is still used by
+// an instance (412 "still in use"), or "" for any other error. kind is "security group" or "SSH key".
+func deleteInUseHint(err error, kind string) string {
+	var apiErr *gpupaas.APIError
+	if !errors.As(err, &apiErr) || apiErr.StatusCode != 412 || !strings.Contains(strings.ToLower(apiErr.Message), "in use") {
+		return ""
+	}
+	return fmt.Sprintf("Detach the %s first: remove it from every VM, bare-metal machine or cluster that uses it (the `%s` attribute), apply, "+
+		"and only then delete or rename it. Removing it from the instance and deleting it in the same apply fails, because Terraform runs both at once. "+
+		"To rename it while an instance uses it, move the instance to a new %s first, or set `lifecycle { create_before_destroy = true }` on this resource.",
+		kind, map[string]string{"security group": "security_group", "SSH key": "ssh_key"}[kind], kind)
 }

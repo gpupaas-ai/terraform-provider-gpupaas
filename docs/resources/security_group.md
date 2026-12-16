@@ -3,12 +3,12 @@
 page_title: "gpupaas_security_group Resource - gpupaas"
 subcategory: ""
 description: |-
-  A security group (dev.envmgmt.io/v1 SecurityGroup): the set of rules that decides which traffic may reach the instances that use it. At project or workspace scope. Changing the rules updates the group in place, also while instances use it. Changing the name, project or workspace replaces it, so detach it from instances first. Name it from a VM, bare-metal machine or cluster with security_group.
+  A security group (dev.envmgmt.io/v1 SecurityGroup): the set of rules that decides which traffic may reach the instances that use it. At project or workspace scope. Changing the rules updates the group in place, also while instances use it. Changing the name, project or workspace replaces it, and the platform refuses to delete a group an instance still uses: detach it first (remove security_group from the instance and apply), or move the instance to the new group before the old one goes (lifecycle { create_before_destroy = true }). Removing the group and its use in one apply fails, so do it in two applies. Name it from a VM, bare-metal machine or cluster with security_group.
 ---
 
 # gpupaas_security_group (Resource)
 
-A security group (`dev.envmgmt.io/v1` `SecurityGroup`): the set of rules that decides which traffic may reach the instances that use it. At project or workspace scope. Changing the rules updates the group in place, also while instances use it. Changing the name, project or workspace replaces it, so detach it from instances first. Name it from a VM, bare-metal machine or cluster with `security_group`.
+A security group (`dev.envmgmt.io/v1` `SecurityGroup`): the set of rules that decides which traffic may reach the instances that use it. At project or workspace scope. Changing the rules updates the group in place, also while instances use it. Changing the name, project or workspace replaces it, and the platform refuses to delete a group an instance still uses: detach it first (remove `security_group` from the instance and apply), or move the instance to the new group before the old one goes (`lifecycle { create_before_destroy = true }`). Removing the group and its use in one apply fails, so do it in two applies. Name it from a VM, bare-metal machine or cluster with `security_group`.
 
 ## Example Usage
 

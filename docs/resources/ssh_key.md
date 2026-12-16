@@ -3,12 +3,12 @@
 page_title: "gpupaas_ssh_key Resource - gpupaas"
 subcategory: ""
 description: |-
-  An SSH public key (dev.envmgmt.io/v1 SshKey), at project or workspace scope. Instances (VMs, bare metal, clusters) name a key of their workspace to install it. Changing the public key updates the key in place, also while instances use it. Changing the name, project or workspace replaces it.
+  An SSH public key (dev.envmgmt.io/v1 SshKey), at project or workspace scope. Instances (VMs, bare metal, clusters) name a key of their workspace to install it. Changing the public key updates the key in place, also while instances use it. Changing the name, project or workspace replaces it. An instance names its key at create and cannot change it, so renaming a key an instance uses also replaces that instance (the plan says so). If the platform refuses a delete because an instance still uses the key, remove the key from the instance first.
 ---
 
 # gpupaas_ssh_key (Resource)
 
-An SSH public key (`dev.envmgmt.io/v1` `SshKey`), at project or workspace scope. Instances (VMs, bare metal, clusters) name a key of their workspace to install it. Changing the public key updates the key in place, also while instances use it. Changing the name, project or workspace replaces it.
+An SSH public key (`dev.envmgmt.io/v1` `SshKey`), at project or workspace scope. Instances (VMs, bare metal, clusters) name a key of their workspace to install it. Changing the public key updates the key in place, also while instances use it. Changing the name, project or workspace replaces it. An instance names its key at create and cannot change it, so renaming a key an instance uses also replaces that instance (the plan says so). If the platform refuses a delete because an instance still uses the key, remove the key from the instance first.
 
 ## Example Usage
 

@@ -1,8 +1,11 @@
 package resources
 
 import (
+	"errors"
 	"strings"
 	"testing"
+
+	gpupaas "github.com/gpupaas-ai/gpupaas-go"
 )
 
 func TestParseClusterScopedImportID(t *testing.T) {
@@ -129,5 +132,20 @@ func TestImportErrorMessages(t *testing.T) {
 	_, _, _, err = ParseWorkspaceScopedImportID("a/b")
 	if err == nil || !strings.Contains(err.Error(), "<project>/<workspace>/<name>") {
 		t.Fatalf("unexpected error: %v", err)
+	}
+}
+
+func TestDeleteInUseHintOnlyForAnInUseRefusal(t *testing.T) {
+	inUse := &gpupaas.APIError{StatusCode: 412, Message: `Security group "g" is still in use by virtual machine "vm". Update or delete those resources, then try again.`}
+	if h := deleteInUseHint(inUse, "security group"); !strings.Contains(h, "Detach the security group first") || !strings.Contains(h, "security_group") || !strings.Contains(h, "create_before_destroy") {
+		t.Fatalf("hint = %q", h)
+	}
+	if h := deleteInUseHint(inUse, "SSH key"); !strings.Contains(h, "ssh_key") {
+		t.Fatalf("hint = %q", h)
+	}
+	for _, err := range []error{&gpupaas.APIError{StatusCode: 412, Message: "parked for an administrator"}, &gpupaas.APIError{StatusCode: 500, Message: "still in use"}, errors.New("boom"), nil} {
+		if h := deleteInUseHint(err, "security group"); h != "" {
+			t.Errorf("hint for %v = %q, want none", err, h)
+		}
 	}
 }

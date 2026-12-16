@@ -51,7 +51,7 @@ func (r *sshKeyResource) Metadata(_ context.Context, req resource.MetadataReques
 func (r *sshKeyResource) Schema(_ context.Context, _ resource.SchemaRequest, resp *resource.SchemaResponse) {
 	resp.Schema = schema.Schema{
 		MarkdownDescription: "An SSH public key (`dev.envmgmt.io/v1` `SshKey`), at project or workspace scope. Instances (VMs, bare metal, clusters) name a key of their workspace to install it. " +
-			"Changing the public key updates the key in place, also while instances use it. Changing the name, project or workspace replaces it.",
+			"Changing the public key updates the key in place, also while instances use it. Changing the name, project or workspace replaces it. An instance names its key at create and cannot change it, so renaming a key an instance uses also replaces that instance (the plan says so). If the platform refuses a delete because an instance still uses the key, remove the key from the instance first.",
 		Attributes: map[string]schema.Attribute{
 			"id": schema.StringAttribute{
 				Computed:            true,
@@ -175,6 +175,10 @@ func (r *sshKeyResource) Delete(ctx context.Context, req resource.DeleteRequest,
 	}
 	project, workspace := state.Metadata.Project.ValueString(), stringOr(state.Metadata.Workspace, "")
 	if err := r.keys(project, workspace).Delete(ctx, state.Metadata.Name.ValueString(), gpupaas.DeleteOptions{IgnoreNotFound: true}); err != nil {
+		if hint := deleteInUseHint(err, "SSH key"); hint != "" {
+			resp.Diagnostics.AddError("Delete SSH key failed", err.Error()+"\n\n"+hint)
+			return
+		}
 		handleAPIError(&resp.Diagnostics, err, "Delete SSH key", nil)
 	}
 }

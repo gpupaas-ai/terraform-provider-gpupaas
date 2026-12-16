@@ -55,7 +55,7 @@ func (r *securityGroupResource) Metadata(_ context.Context, req resource.Metadat
 func (r *securityGroupResource) Schema(_ context.Context, _ resource.SchemaRequest, resp *resource.SchemaResponse) {
 	resp.Schema = schema.Schema{
 		MarkdownDescription: "A security group (`dev.envmgmt.io/v1` `SecurityGroup`): the set of rules that decides which traffic may reach the instances that use it. At project or workspace scope. " +
-			"Changing the rules updates the group in place, also while instances use it. Changing the name, project or workspace replaces it, so detach it from instances first. " +
+			"Changing the rules updates the group in place, also while instances use it. Changing the name, project or workspace replaces it, and the platform refuses to delete a group an instance still uses: detach it first (remove `security_group` from the instance and apply), or move the instance to the new group before the old one goes (`lifecycle { create_before_destroy = true }`). Removing the group and its use in one apply fails, so do it in two applies. " +
 			"Name it from a VM, bare-metal machine or cluster with `security_group`.",
 		Attributes: map[string]schema.Attribute{
 			"id": schema.StringAttribute{
@@ -199,6 +199,10 @@ func (r *securityGroupResource) Delete(ctx context.Context, req resource.DeleteR
 	}
 	project, workspace := state.Metadata.Project.ValueString(), stringOr(state.Metadata.Workspace, "")
 	if err := r.groups(project, workspace).Delete(ctx, state.Metadata.Name.ValueString(), gpupaas.DeleteOptions{IgnoreNotFound: true}); err != nil {
+		if hint := deleteInUseHint(err, "security group"); hint != "" {
+			resp.Diagnostics.AddError("Delete security group failed", err.Error()+"\n\n"+hint)
+			return
+		}
 		handleAPIError(&resp.Diagnostics, err, "Delete security group", nil)
 	}
 }
