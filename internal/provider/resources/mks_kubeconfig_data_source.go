@@ -2,6 +2,9 @@ package resources
 
 import (
 	"context"
+	"fmt"
+
+	gpupaas "github.com/gpupaas-ai/gpupaas-go"
 
 	typed "github.com/gpupaas-ai/gpupaas-go/clientset/typed/v1alpha1"
 	"github.com/hashicorp/terraform-plugin-framework/datasource"
@@ -38,7 +41,7 @@ func (d *mksKubeconfigDataSource) Schema(_ context.Context, _ datasource.SchemaR
 	resp.Schema = dsschema.Schema{
 		MarkdownDescription: "The user kubeconfig of a running first-class managed Kubernetes cluster, the same file the console's " +
 			"\"Download Kubeconfig\" gives. It is read each time Terraform refreshes, so it follows the credentials the platform issues. " +
-			"The cluster must be registered and running, or the read fails. The platform issues new client credentials with every download, so the value differs between reads: " +
+			"The cluster must be registered and running to have a kubeconfig. For a cluster that exists but is not running the read succeeds with a warning and an empty (null) kubeconfig, so a plan or destroy that depends on it is not blocked; a cluster that does not exist is an error. The platform issues new client credentials with every download, so the value differs between reads: " +
 			"Terraform shows it as a changed output, never as a resource change. The platform looks the cluster up by name only, so the read fails if the name matches more than one cluster (for example in two projects) rather than return another cluster's credentials. The kubeconfig is sensitive and is stored in the state.",
 		Attributes: map[string]dsschema.Attribute{
 			"id":        dsschema.StringAttribute{Computed: true},
@@ -78,6 +81,16 @@ func (d *mksKubeconfigDataSource) Read(ctx context.Context, req datasource.ReadR
 	}
 	raw, err := clusters.Kubeconfig(ctx, name)
 	if err != nil {
+		// A cluster that exists but is not running has no kubeconfig to give. That must not block a plan or a
+		// destroy of everything that depends on it: report it as a warning and leave the kubeconfig empty.
+		if cl, gerr := clusters.Get(ctx, name, gpupaas.GetOptions{}); gerr == nil && !cl.Status.Running() {
+			cfg.ID = types.StringValue(mksClusterID(project, workspace, name))
+			cfg.Kubeconfig = types.StringNull()
+			resp.Diagnostics.AddWarning("The cluster is not running, so it has no kubeconfig",
+				fmt.Sprintf("Cluster %q is %s, so its kubeconfig is empty for now. It is filled in on the next read after the cluster is running.", name, cl.Status.Phase()))
+			resp.Diagnostics.Append(resp.State.Set(ctx, &cfg)...)
+			return
+		}
 		handleAPIError(&resp.Diagnostics, err, "Download kubeconfig", nil)
 		return
 	}

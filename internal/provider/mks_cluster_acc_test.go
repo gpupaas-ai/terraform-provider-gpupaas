@@ -718,3 +718,62 @@ func TestAccMKSCluster_redeployTriggerOnARunningClusterFallsBackToTheUpdate(t *t
 		},
 	})
 }
+
+func TestAccMKSCluster_kubeconfigDependsOnAFreshCluster(t *testing.T) {
+	srv, _ := newMKSMock(t, clusterapi.Options{})
+	cfg := clusterConfig(srv.URL, "1.36", "", "") + fmt.Sprintf(`
+data "gpupaas_kubernetes_cluster_kubeconfig" "k" {
+  name       = "c1"
+  project    = %q
+  workspace  = %q
+  depends_on = [gpupaas_kubernetes_cluster.c]
+}
+`, testProject, mksWorkspace)
+	resource.Test(t, resource.TestCase{
+		ProtoV6ProviderFactories: protoFactories(),
+		CheckDestroy:             checkMKSGone(srv),
+		Steps: []resource.TestStep{
+			{Config: cfg, PlanOnly: true, ExpectNonEmptyPlan: true},
+			{Config: cfg, Check: resource.TestCheckResourceAttrSet("data.gpupaas_kubernetes_cluster_kubeconfig.k", "kubeconfig")},
+		},
+	})
+}
+
+// Case 5, step 2: the cluster is not running. The data source must not block a plan or a destroy.
+func TestAccMKSCluster_kubeconfigOfAClusterThatIsNotRunningDoesNotBlockPlanOrDestroy(t *testing.T) {
+	srv, _ := newMKSMock(t, clusterapi.Options{})
+	srv.FailProvision = func(string) string { return "node never became ready" }
+	cfg := clusterConfig(srv.URL, "1.36", "", "") + fmt.Sprintf(`
+data "gpupaas_kubernetes_cluster_kubeconfig" "k" {
+  name      = "c1"
+  project   = %q
+  workspace = %q
+}
+`, testProject, mksWorkspace)
+	resource.Test(t, resource.TestCase{
+		ProtoV6ProviderFactories: protoFactories(),
+		CheckDestroy:             checkMKSGone(srv),
+		Steps: []resource.TestStep{
+			{Config: clusterConfig(srv.URL, "1.36", "", ""), ExpectError: errRe(`node never became ready`)},
+			// The cluster exists but failed: the plan works and the kubeconfig is empty.
+			{Config: cfg, PlanOnly: true, ExpectNonEmptyPlan: true},
+			{Config: cfg, Destroy: true},
+		},
+	})
+}
+
+// A cluster that does not exist is still an error: the data source never returns another cluster's credentials.
+func TestAccMKSCluster_kubeconfigOfAMissingClusterIsStillAnError(t *testing.T) {
+	srv, _ := newMKSMock(t, clusterapi.Options{})
+	cfg := providerBlock(srv.URL) + fmt.Sprintf(`
+data "gpupaas_kubernetes_cluster_kubeconfig" "k" {
+  name      = "no-such-cluster"
+  project   = %q
+  workspace = %q
+}
+`, testProject, mksWorkspace)
+	resource.Test(t, resource.TestCase{
+		ProtoV6ProviderFactories: protoFactories(),
+		Steps:                    []resource.TestStep{{Config: cfg, ExpectError: errRe(`Download kubeconfig failed`)}},
+	})
+}
