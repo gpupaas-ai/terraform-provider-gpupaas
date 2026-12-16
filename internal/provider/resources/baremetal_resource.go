@@ -82,6 +82,15 @@ func (r *bareMetalResource) Schema(_ context.Context, _ resource.SchemaRequest, 
 		sa.PlanModifiers = append(sa.PlanModifiers, stringplanmodifier.RequiresReplace())
 		md.Attributes[k] = sa
 	}
+	// The platform stores a display name and a description when the machine is created and ignores a later edit
+	// (the update succeeds and the value stays), so an edit replaces the machine instead of planning an update that
+	// does nothing.
+	for _, k := range []string{"display_name", "description"} {
+		sa := md.Attributes[k].(schema.StringAttribute)
+		sa.PlanModifiers = append(sa.PlanModifiers, stringplanmodifier.RequiresReplaceIfConfigured())
+		sa.MarkdownDescription += " The platform cannot change it after the machine is created, so changing it replaces the machine."
+		md.Attributes[k] = sa
+	}
 	useState := []planmodifier.String{stringplanmodifier.UseStateForUnknown()}
 	replaceUseState := []planmodifier.String{stringplanmodifier.UseStateForUnknown(), stringplanmodifier.RequiresReplace()}
 	resp.Schema = schema.Schema{
@@ -123,14 +132,14 @@ func (r *bareMetalResource) Schema(_ context.Context, _ resource.SchemaRequest, 
 					"vpc": schema.StringAttribute{
 						Optional:            true,
 						Computed:            true,
-						PlanModifiers:       useState,
-						MarkdownDescription: "VPC to attach the machine to. Defaults to the SKU's VPC.",
+						PlanModifiers:       replaceUseState,
+						MarkdownDescription: "VPC to attach the machine to. Defaults to the SKU's VPC. A machine cannot be moved to another VPC, so changing it replaces the machine.",
 					},
 					"subnet": schema.StringAttribute{
 						Optional:            true,
 						Computed:            true,
-						PlanModifiers:       useState,
-						MarkdownDescription: "Subnet of the VPC. Defaults to the SKU's subnet.",
+						PlanModifiers:       replaceUseState,
+						MarkdownDescription: "Subnet of the VPC. Defaults to the SKU's subnet. A machine cannot be moved to another subnet, so changing it replaces the machine.",
 					},
 					"security_group": schema.StringAttribute{Optional: true, MarkdownDescription: "Name of an existing security group of the workspace. Day-2: change it, or remove the attribute to detach the group, on a running machine (the console's Security Group edit); the machine is updated in place, not replaced. The platform re-runs the machine's workflow for about a minute."},
 					"assign_public_ip": schema.BoolAttribute{
@@ -139,19 +148,22 @@ func (r *bareMetalResource) Schema(_ context.Context, _ resource.SchemaRequest, 
 						PlanModifiers:       []planmodifier.Bool{boolplanmodifier.UseStateForUnknown()},
 						MarkdownDescription: "Assign a public IP. Allowed only when the SKU's public IP policy is `Enabled` or `CustomerSelectable`. Day-2: switch it on or off on a running machine (the console's Public IP Assignment edit); the machine is updated in place, not replaced, and the platform re-runs its workflow for about a minute.",
 					},
-					"hss_storage":    schema.StringAttribute{Optional: true, MarkdownDescription: "Name of a high-speed shared filesystem storage to mount."},
-					"object_storage": schema.StringAttribute{Optional: true, MarkdownDescription: "Name of an object storage to attach."},
+					"hss_storage": schema.StringAttribute{Optional: true, PlanModifiers: []planmodifier.String{stringplanmodifier.RequiresReplace()},
+						MarkdownDescription: "Name of a high-speed shared filesystem storage to mount. The platform mounts it when the machine is created, so changing it replaces the machine."},
+					"object_storage": schema.StringAttribute{Optional: true, PlanModifiers: []planmodifier.String{stringplanmodifier.RequiresReplace()},
+						MarkdownDescription: "Name of an object storage to attach. The platform attaches it when the machine is created, so changing it replaces the machine."},
 					"user_data": schema.StringAttribute{
-						Optional:  true,
-						Sensitive: true,
-						MarkdownDescription: "Cloud-init script as plain text; the platform encodes it. Kept as configured: the API's stored form is not compared. " +
+						Optional:      true,
+						Sensitive:     true,
+						PlanModifiers: []planmodifier.String{replaceWhenChanged()},
+						MarkdownDescription: "Cloud-init script as plain text; the platform encodes it. It runs at first boot, so changing a script that was set replaces the machine. Kept as configured: the API's stored form is not compared. " +
 							"Marked sensitive because scripts often carry secrets (the platform's own cloud-init for cluster nodes embeds credentials), so it is hidden in plans and CLI output; it is still stored in the Terraform state, so protect the state.",
 					},
 					"contract_term": schema.Int64Attribute{
 						Optional:            true,
 						Computed:            true,
-						PlanModifiers:       []planmodifier.Int64{int64planmodifier.UseStateForUnknown()},
-						MarkdownDescription: "Contract term in months, one the SKU offers.",
+						PlanModifiers:       []planmodifier.Int64{int64planmodifier.UseStateForUnknown(), int64planmodifier.RequiresReplace()},
+						MarkdownDescription: "Contract term in months, one the SKU offers. Changing it replaces the machine.",
 					},
 					"gpu_name": schema.StringAttribute{
 						Computed:            true,

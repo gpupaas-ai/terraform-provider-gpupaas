@@ -719,6 +719,60 @@ func TestAccMKSCluster_redeployTriggerOnARunningClusterFallsBackToTheUpdate(t *t
 	})
 }
 
+func TestAccMKSCluster_renameAndResizeTheControlPlaneIsPlannedAsAReplacement(t *testing.T) {
+	srv, _ := newMKSMock(t, clusterapi.Options{})
+	base := clusterConfig(srv.URL, "1.36", "", "")
+	resized := strings.Replace(base, "node_count = 1", "node_count = 3", 1)
+	renamed := strings.Replace(resized, `name      = "c1"`, `name      = "c2"`, 1)
+	resource.Test(t, resource.TestCase{
+		ProtoV6ProviderFactories: protoFactories(),
+		CheckDestroy:             checkMKSGone(srv),
+		Steps: []resource.TestStep{
+			{Config: base},
+			// A resize alone cannot be done in place: refused at plan, the cluster is left alone.
+			{Config: resized, PlanOnly: true, ExpectError: errRe("The control plane size can't be changed")},
+			// With a new name the cluster is replaced, so the new control plane may have 3 nodes: a plan, not an error.
+			{Config: renamed, PlanOnly: true, ExpectNonEmptyPlan: true},
+			// Put the config back so the destroy check sees the original cluster.
+			{Config: base, PlanOnly: true},
+		},
+	})
+}
+
+func TestAccMKSCluster_renamingAWorkerPoolSwapsThePool(t *testing.T) {
+	srv, _ := newMKSMock(t, clusterapi.Options{})
+	resource.Test(t, resource.TestCase{
+		ProtoV6ProviderFactories: protoFactories(),
+		CheckDestroy:             checkMKSGone(srv),
+		Steps: []resource.TestStep{
+			{
+				Config: clusterConfig(srv.URL, "1.36", "    worker_pools = ["+pool("a", 1)+"]", ""),
+				Check:  resource.TestCheckResourceAttr(mksAddr, "spec.worker_pools.0.name", "a"),
+			},
+			{
+				// The pool is matched by name: a new name is a new pool and the old one goes. It is an
+				// in-place update of the cluster, not an error and not a replacement.
+				Config: clusterConfig(srv.URL, "1.36", "    worker_pools = ["+pool("b", 1)+"]", ""),
+				Check: resource.ComposeAggregateTestCheckFunc(
+					resource.TestCheckResourceAttr(mksAddr, "spec.worker_pools.#", "1"),
+					resource.TestCheckResourceAttr(mksAddr, "spec.worker_pools.0.name", "b"),
+				),
+			},
+			{Config: clusterConfig(srv.URL, "1.36", "    worker_pools = ["+pool("b", 1)+"]", ""), PlanOnly: true},
+		},
+	})
+	creates := 0
+	for _, r := range srv.Requests() {
+		if strings.HasPrefix(r, "POST ") && strings.Contains(r, "fail-on-exists") {
+			creates++
+		}
+	}
+	if creates != 1 || countMKS(srv, "DELETE ") != 1 {
+		t.Errorf("a pool rename must update the cluster, not recreate it (creates %d, deletes %d)", creates, countMKS(srv, "DELETE "))
+	}
+}
+
+// Case 5, step 3: the data source waits for a cluster that does not exist yet. The first plan must not fail.
 func TestAccMKSCluster_kubeconfigDependsOnAFreshCluster(t *testing.T) {
 	srv, _ := newMKSMock(t, clusterapi.Options{})
 	cfg := clusterConfig(srv.URL, "1.36", "", "") + fmt.Sprintf(`

@@ -74,7 +74,10 @@ func (r *mksClusterResource) ModifyPlan(ctx context.Context, req resource.Modify
 		return
 	}
 	if prior != nil {
-		validateMKSFixedAfterCreate(plan, *prior, &resp.Diagnostics)
+		// A replaced cluster is built new from the plan, so what an existing cluster fixes at create does not apply.
+		if !mksIsReplaced(plan, *prior) {
+			validateMKSFixedAfterCreate(plan, *prior, &resp.Diagnostics)
+		}
 		warnMKSReimage(plan, *prior, &resp.Diagnostics)
 		validateMKSPoolNames(plan, prior, &resp.Diagnostics)
 		validateMKSUpgrade(plan, *prior, &resp.Diagnostics)
@@ -442,6 +445,15 @@ func validateMKSPublicIPs(pools []mksWorkerPoolModel, diags *diag.Diagnostics) {
 		diags.AddAttributeWarning(path.Root("spec").AtName("worker_pools"), "assign_public_ip is set on some worker pools only",
 			fmt.Sprintf("Worker pool %q leaves assign_public_ip out and keeps what the platform holds for it. Every worker pool must carry the same value, so set it on all of them.", unset))
 	}
+}
+
+// mksIsReplaced reports whether the plan replaces the cluster because its identity (name, project or workspace)
+// changed. Terraform plans such a change as destroy plus create, so the new cluster takes the planned shape.
+func mksIsReplaced(plan, state mksResourceModel) bool {
+	differs := func(a, b types.String) bool {
+		return !a.IsNull() && !a.IsUnknown() && !b.IsNull() && !b.IsUnknown() && a.ValueString() != b.ValueString()
+	}
+	return differs(plan.Metadata.Name, state.Metadata.Name) || differs(plan.Metadata.Project, state.Metadata.Project) || differs(plan.Metadata.Workspace, state.Metadata.Workspace)
 }
 
 // validateMKSFixedAfterCreate rejects a change to what a pool fixes at creation: its network and its boot

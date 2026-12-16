@@ -133,14 +133,14 @@ func (r *vmResource) Schema(_ context.Context, _ resource.SchemaRequest, resp *r
 					"vpc": schema.StringAttribute{
 						Optional:            true,
 						Computed:            true,
-						PlanModifiers:       useState,
-						MarkdownDescription: "VPC to attach the VM to. Defaults to the platform's choice.",
+						PlanModifiers:       replaceUseState,
+						MarkdownDescription: "VPC to attach the VM to. Defaults to the platform's choice. The platform cannot move a VM to another VPC, so changing it replaces the VM.",
 					},
 					"subnet": schema.StringAttribute{
 						Optional:            true,
 						Computed:            true,
-						PlanModifiers:       useState,
-						MarkdownDescription: "Subnet of the VPC. Defaults to the platform's choice.",
+						PlanModifiers:       replaceUseState,
+						MarkdownDescription: "Subnet of the VPC. Defaults to the platform's choice. The platform cannot move a VM to another subnet, so changing it replaces the VM.",
 					},
 					"security_group": schema.StringAttribute{Optional: true, MarkdownDescription: "Name of an existing security group of the workspace (one). Day-2: change it, or remove the attribute to detach the group, on a running VM (the console's Security Group edit); the VM is updated in place, not replaced."},
 					"assign_public_ip": schema.BoolAttribute{

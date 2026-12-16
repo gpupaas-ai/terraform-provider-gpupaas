@@ -78,6 +78,24 @@ func TestTheControlPlaneSizeCannotChangeAfterCreate(t *testing.T) {
 	}
 }
 
+func TestRenamingAndResizingTheControlPlaneIsAReplacementNotAnError(t *testing.T) {
+	state, plan := plannedModel(), plannedModel()
+	plan.Metadata.Name = str("c1-renamed")
+	plan.Spec.ControlPlane.NodeCount = types.Int64Value(3)
+	if !mksIsReplaced(plan, state) {
+		t.Fatal("a renamed cluster is a replacement")
+	}
+	// Same name: still an in-place change, and the size error stands.
+	plan.Metadata.Name = state.Metadata.Name
+	if mksIsReplaced(plan, state) {
+		t.Fatal("same identity is not a replacement")
+	}
+	plan.Metadata.Name = types.StringUnknown()
+	if mksIsReplaced(plan, state) {
+		t.Fatal("an unknown name is not judged")
+	}
+}
+
 func TestAPoolDatacenterMustBeTheLocation(t *testing.T) {
 	plan := plannedModel()
 	plan.Spec.Location = str("dc-1")
