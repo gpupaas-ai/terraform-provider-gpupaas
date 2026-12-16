@@ -569,13 +569,17 @@ func (r *vmResource) Delete(ctx context.Context, req resource.DeleteRequest, res
 func (r *vmResource) ImportState(ctx context.Context, req resource.ImportStateRequest, resp *resource.ImportStateResponse) {
 	project, workspace, name, err := ParseFlexibleScopedImportID(req.ID)
 	if err != nil {
-		resp.Diagnostics.AddError("Invalid import ID", "Use <project>/<workspace>/<name> or <project>/<name>: "+err.Error())
+		resp.Diagnostics.AddError("Invalid import ID", "Use <project>/<workspace>/<name>: "+err.Error())
+		return
+	}
+	if workspace == "" {
+		// A VM always lives in a workspace, so the project and name alone cannot find it.
+		resp.Diagnostics.AddError("Invalid import ID",
+			fmt.Sprintf("A VM is imported by project, workspace and name: terraform import gpupaas_virtual_machine.<name> <project>/<workspace>/<name>. Got %q, which has no workspace.", req.ID))
 		return
 	}
 	resp.Diagnostics.Append(resp.State.SetAttribute(ctx, path.Root("metadata").AtName("project"), project)...)
-	if workspace != "" {
-		resp.Diagnostics.Append(resp.State.SetAttribute(ctx, path.Root("metadata").AtName("workspace"), workspace)...)
-	}
+	resp.Diagnostics.Append(resp.State.SetAttribute(ctx, path.Root("metadata").AtName("workspace"), workspace)...)
 	resp.Diagnostics.Append(resp.State.SetAttribute(ctx, path.Root("metadata").AtName("name"), name)...)
 	resp.Diagnostics.Append(resp.State.SetAttribute(ctx, path.Root("id"), vmID(project, workspace, name))...)
 }
