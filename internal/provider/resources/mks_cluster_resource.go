@@ -169,7 +169,8 @@ func (r *mksClusterResource) Schema(_ context.Context, _ resource.SchemaRequest,
 			"The cluster is declarative: change `kubernetes_version` to upgrade it, and `worker_pools` (or their `node_count`) to resize it. " +
 			"On a controller that keeps a Kubernetes version per pool, the control plane and each worker pool upgrade independently: `kubernetes_version` is the control plane's, and a pool moves only when its own `kubernetes_version` is set. " +
 			"Use the `gpupaas_kubernetes_sku` data source to see which versions, SKUs, images and datacenters a profile allows; " +
-			"Terraform checks your values against the profile at plan time.",
+			"Terraform checks your values against the profile at plan time. " +
+			"A change that fails (a worker pool whose nodes do not join, for example) leaves the cluster holding the requested spec. When the platform offers the deployed configuration, Terraform reads what is really deployed, so the next plan shows the change again and an apply retries it.",
 		Attributes: map[string]schema.Attribute{
 			"id": schema.StringAttribute{
 				Computed:            true,
@@ -541,8 +542,45 @@ func (r *mksClusterResource) Read(ctx context.Context, req resource.ReadRequest,
 		handleAPIError(&resp.Diagnostics, err, "Read mks cluster", func() { resp.State.RemoveResource(ctx) })
 		return
 	}
+	srv = r.asDeployed(ctx, project, workspace, name, srv)
 	model := mksClusterModelFromServer(state, srv, r.nodesOf(ctx, project, name), true)
 	resp.Diagnostics.Append(resp.State.Set(ctx, model)...)
+}
+
+// mksDeployedSettle bounds how long a successful update waits for the platform to report the new spec as deployed.
+const mksDeployedSettle = 2 * time.Minute
+
+// waitDeployedInSync polls the deployed config until it is in sync. It gives up quietly: on a platform without the
+// route, when nothing is deployed yet, and when the time is up, because the update itself already succeeded.
+func waitDeployedInSync(ctx context.Context, clusters typed.MKSClusterInterface, name string) {
+	ctx, cancel := context.WithTimeout(ctx, mksDeployedSettle)
+	defer cancel()
+	for {
+		dc, err := clusters.DeployedConfig(ctx, name)
+		if err != nil || dc.InSync || dc.Config == nil {
+			return
+		}
+		select {
+		case <-ctx.Done():
+			return
+		case <-time.After(pollInterval):
+		}
+	}
+}
+
+// asDeployed returns the cluster with the spec the platform last finished deploying, when that differs from the
+// requested one. The cluster resource holds the requested spec: a day-2 change that fails or is cancelled has already
+// replaced it, so a plain read shows the change as if it had been applied and the plan against an unchanged
+// configuration is empty. The deployed config shows what is really there, so the plan shows the change again and an
+// apply retries it. A platform without the route, or a failed call, leaves the plain read as it is.
+func (r *mksClusterResource) asDeployed(ctx context.Context, project, workspace, name string, srv *apiv1.MKSCluster) *apiv1.MKSCluster {
+	dc, err := r.clusters(project, workspace).DeployedConfig(ctx, name)
+	if err != nil || dc.InSync || dc.Config == nil {
+		return srv
+	}
+	out := *srv
+	out.Spec = dc.Config.Spec
+	return &out
 }
 
 func (r *mksClusterResource) Update(ctx context.Context, req resource.UpdateRequest, resp *resource.UpdateResponse) {
@@ -569,6 +607,13 @@ func (r *mksClusterResource) Update(ctx context.Context, req resource.UpdateRequ
 
 	project, workspace, name := plan.Metadata.Project.ValueString(), plan.Metadata.Workspace.ValueString(), plan.Metadata.Name.ValueString()
 	clusters := r.clusters(project, workspace)
+	// A finished update is deployed a moment later than the cluster reads RUNNING: wait for that, so the refresh that
+	// follows does not read the old deployed spec and plan the change again.
+	defer func() {
+		if !resp.Diagnostics.HasError() {
+			waitDeployedInSync(ctx, clusters, name)
+		}
+	}()
 	// Start from what the API holds now: apply replaces the whole spec, so everything the
 	// provider does not manage must be sent back, and the revision lets the API reject a
 	// concurrent change instead of overwriting it.
@@ -577,6 +622,9 @@ func (r *mksClusterResource) Update(ctx context.Context, req resource.UpdateRequ
 		handleAPIError(&resp.Diagnostics, err, "Read mks cluster", nil)
 		return
 	}
+	// What changed is judged against what is deployed, not against the requested spec a failed update left behind:
+	// otherwise the retry looks like no change and nothing is sent. The requested spec stays the base of the request.
+	deployed := r.asDeployed(ctx, project, workspace, name, current)
 	priorFailed, priorTrigger := hiddenInstanceRun(ctx, hiddenInstances(r.pd, project, workspace), name)
 	obj := buildMKSClusterAfter(plan, current, &state)
 	// A pool added in this update needs the same defaults a new cluster gets; groups the cluster
@@ -586,7 +634,7 @@ func (r *mksClusterResource) Update(ctx context.Context, req resource.UpdateRequ
 	// through the apply it is not an upgrade. The upgrades run first, one at a time, each against the cluster as the
 	// one before left it: the control plane (with the blueprint) and then the worker pools that move. Whatever else
 	// changed in this update is sent after them.
-	for _, up := range clusterUpgrades(obj.Spec, current.Spec) {
+	for _, up := range clusterUpgrades(obj.Spec, deployed.Spec) {
 		if _, uerr := clusters.Upgrade(ctx, name, up); uerr != nil {
 			handleAPIError(&resp.Diagnostics, uerr, "Upgrade mks cluster", nil)
 			return
@@ -607,12 +655,16 @@ func (r *mksClusterResource) Update(ctx context.Context, req resource.UpdateRequ
 			r.addMKSFailure(ctx, &resp.Diagnostics, "Cluster upgrade failed", project, workspace, name, werr)
 			return
 		}
+		// The upgrade is deployed a moment after the cluster reads RUNNING again: wait for that, or the next step
+		// would compare with the old spec and send the same change once more.
+		waitDeployedInSync(ctx, clusters, name)
 		fresh, gerr := clusters.Get(ctx, name, gpupaas.GetOptions{})
 		if gerr != nil {
 			handleAPIError(&resp.Diagnostics, gerr, "Read mks cluster", nil)
 			return
 		}
 		current = fresh
+		deployed = r.asDeployed(ctx, project, workspace, name, current)
 		obj = buildMKSClusterAfter(plan, current, &state)
 		fillProfileDefaults(&obj.Spec, r.readClusterProfile(ctx, project, plan.Spec.ProfileName.ValueString()), r.sshKeyExists(ctx, project, workspace), &current.Spec)
 	}
@@ -623,7 +675,7 @@ func (r *mksClusterResource) Update(ctx context.Context, req resource.UpdateRequ
 	redeploy := redeployRequested(plan.RedeployTrigger, state.RedeployTrigger)
 	interim := plan
 	interim.RedeployTrigger = state.RedeployTrigger
-	if patch, ok := tagsOnlyPatch(obj, current); ok && !redeploy {
+	if patch, ok := tagsOnlyPatch(obj, deployed); ok && !redeploy {
 		stored, err := clusters.UpdateMetadata(ctx, name, patch)
 		switch {
 		case err == nil:
@@ -679,7 +731,7 @@ func (r *mksClusterResource) Update(ctx context.Context, req resource.UpdateRequ
 			return
 		}
 	}
-	if !redeploy && sameRequest(obj, current) {
+	if !redeploy && sameRequest(obj, deployed) {
 		// Only Terraform-side settings changed (timeouts): nothing to send, and
 		// re-applying the cluster would start a redeploy.
 		resp.Diagnostics.Append(resp.State.Set(ctx, mksClusterModelFromServer(plan, current, r.nodesOf(ctx, project, name), true))...)
@@ -701,7 +753,7 @@ func (r *mksClusterResource) Update(ctx context.Context, req resource.UpdateRequ
 		return
 	}
 	// A change to worker pools only leaves the cluster RUNNING: wait on the pools themselves.
-	if perr := waitForPoolVersions(ctx, clusters, name, poolVersionsMoved(obj.Spec, current.Spec)); perr != nil {
+	if perr := waitForPoolVersions(ctx, clusters, name, poolVersionsMoved(obj.Spec, deployed.Spec)); perr != nil {
 		resp.Diagnostics.AddError("Pool upgrade did not finish", perr.Error())
 		return
 	}

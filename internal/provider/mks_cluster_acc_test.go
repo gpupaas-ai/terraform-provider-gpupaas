@@ -607,6 +607,49 @@ func TestAccMKSCluster_updateThatFailsWhileTheClusterStaysRunningIsReported(t *t
 	})
 }
 
+// A failed update leaves the requested spec on the cluster, so a plain read shows the change as applied and the plan
+// is empty. The deployed config shows what is really there: the next plan shows the change again, and an apply that
+// works brings the cluster in line.
+func TestAccMKSCluster_aFailedPoolChangeShowsAgainInThePlan(t *testing.T) {
+	srv, _ := newMKSMock(t, clusterapi.Options{})
+	var failing atomic.Bool
+	failing.Store(true)
+	srv.UpdateFailure = func(string) string {
+		if failing.Load() {
+			return `Failed to execute Node Provisioning handler: Bond configuration failed (exit=124).`
+		}
+		return ""
+	}
+	withPool := clusterConfig(srv.URL, "1.36", "    worker_pools = ["+pool("pool-a", 1)+"]", "")
+	resource.Test(t, resource.TestCase{
+		ProtoV6ProviderFactories: protoFactories(),
+		CheckDestroy:             checkMKSGone(srv),
+		Steps: []resource.TestStep{
+			{Config: clusterConfig(srv.URL, "1.36", "", "")},
+			{Config: withPool, ExpectError: errRe(`Cluster update failed`)},
+			// The platform holds the pool in the cluster it returns, but it never deployed.
+			{Config: withPool, PlanOnly: true, ExpectNonEmptyPlan: true},
+			{PreConfig: func() { failing.Store(false) }, Config: withPool,
+				Check: resource.TestCheckResourceAttr(mksAddr, "spec.worker_pools.#", "1")},
+			{Config: withPool, PlanOnly: true},
+		},
+	})
+}
+
+// A platform without the deployedconfig route is read as before.
+func TestAccMKSCluster_aPlatformWithoutDeployedConfigIsReadAsBefore(t *testing.T) {
+	srv, _ := newMKSMock(t, clusterapi.Options{NoDeployedConfigRoute: true})
+	withPool := clusterConfig(srv.URL, "1.36", "    worker_pools = ["+pool("pool-a", 1)+"]", "")
+	resource.Test(t, resource.TestCase{
+		ProtoV6ProviderFactories: protoFactories(),
+		CheckDestroy:             checkMKSGone(srv),
+		Steps: []resource.TestStep{
+			{Config: withPool},
+			{Config: withPool, PlanOnly: true},
+		},
+	})
+}
+
 func TestAccMKSCluster_kubeconfigDataSource(t *testing.T) {
 	srv, _ := newMKSMock(t, clusterapi.Options{})
 	cfg := clusterConfig(srv.URL, "1.36", "", "") + fmt.Sprintf(`

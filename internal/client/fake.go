@@ -495,6 +495,9 @@ func (m *fakeMKSClusters) Redeploy(context.Context, string) (*apiv1.MKSCluster, 
 func (m *fakeMKSClusters) Status(context.Context, string) (*apiv1.MKSClusterStatusView, error) {
 	return nil, errFakeUnsupported
 }
+func (m *fakeMKSClusters) DeployedConfig(context.Context, string) (*apiv1.MKSDeployedConfig, error) {
+	return nil, errFakeUnsupported
+}
 func (m *fakeMKSClusters) AuditEvents(context.Context, string, typed.MKSAuditEventFilter) (*apiv1.MKSAuditEventList, error) {
 	return nil, errFakeUnsupported
 }
