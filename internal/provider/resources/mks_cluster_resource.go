@@ -760,8 +760,16 @@ func (r *mksClusterResource) Delete(ctx context.Context, req resource.DeleteRequ
 func (r *mksClusterResource) ImportState(ctx context.Context, req resource.ImportStateRequest, resp *resource.ImportStateResponse) {
 	project, workspace, name, err := ParseFlexibleScopedImportID(req.ID)
 	if err != nil {
-		resp.Diagnostics.AddError("Invalid import ID", "Use <project>/<workspace>/<name> or <project>/<name>: "+err.Error())
+		resp.Diagnostics.AddError("Invalid import ID", "Use <project>/<workspace>/<name>, or <project>/<name> for a project-scoped cluster: "+err.Error())
 		return
+	}
+	if workspace == "" {
+		// Without a workspace the ID reaches only project-scoped objects. Say so when there is none, instead of
+		// failing later with "Cannot import non-existent remote object".
+		if _, gerr := r.clusters(project, "").Get(ctx, name, gpupaas.GetOptions{}); gpupaas.IsNotFound(gerr) {
+			resp.Diagnostics.AddError("Invalid import ID", noProjectScopedHint("cluster", "gpupaas_kubernetes_cluster", project, name))
+			return
+		}
 	}
 	resp.Diagnostics.Append(resp.State.SetAttribute(ctx, path.Root("metadata").AtName("project"), project)...)
 	if workspace != "" {

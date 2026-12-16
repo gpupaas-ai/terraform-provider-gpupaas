@@ -116,6 +116,13 @@ func ParseFlexibleScopedImportID(id string) (project, workspace, name string, er
 	}
 }
 
+// noProjectScopedHint is the import error for an ID with no workspace when nothing of that name exists at project
+// level. The object may live in a workspace, which the short form cannot reach, so the message says to add it.
+func noProjectScopedHint(kind, tfType, project, name string) string {
+	return fmt.Sprintf("No project-scoped %s named %q exists in project %q. If it lives in a workspace, import it with the workspace in the ID: "+
+		"terraform import %s.<name> %s/<workspace>/%s", kind, name, project, tfType, project, name)
+}
+
 // ---- Type helpers --------------------------------------------------------
 
 // nullableString returns types.StringValue(s) when s != "", else StringNull.

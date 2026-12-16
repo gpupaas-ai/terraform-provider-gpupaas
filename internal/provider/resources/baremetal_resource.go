@@ -573,8 +573,16 @@ func (r *bareMetalResource) Delete(ctx context.Context, req resource.DeleteReque
 func (r *bareMetalResource) ImportState(ctx context.Context, req resource.ImportStateRequest, resp *resource.ImportStateResponse) {
 	project, workspace, name, err := ParseFlexibleScopedImportID(req.ID)
 	if err != nil {
-		resp.Diagnostics.AddError("Invalid import ID", "Use <project>/<workspace>/<name> or <project>/<name>: "+err.Error())
+		resp.Diagnostics.AddError("Invalid import ID", "Use <project>/<workspace>/<name>, or <project>/<name> for a project-scoped bare metal instance: "+err.Error())
 		return
+	}
+	if workspace == "" {
+		// Without a workspace the ID reaches only project-scoped objects. Say so when there is none, instead of
+		// failing later with "Cannot import non-existent remote object".
+		if _, gerr := r.machines(project, "").Get(ctx, name, gpupaas.GetOptions{}); gpupaas.IsNotFound(gerr) {
+			resp.Diagnostics.AddError("Invalid import ID", noProjectScopedHint("bare metal instance", "gpupaas_bare_metal_instance", project, name))
+			return
+		}
 	}
 	resp.Diagnostics.Append(resp.State.SetAttribute(ctx, path.Root("metadata").AtName("project"), project)...)
 	if workspace != "" {
