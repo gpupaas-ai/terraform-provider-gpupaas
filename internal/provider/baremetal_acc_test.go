@@ -40,6 +40,14 @@ func bmTestProfiles() []apiv1.BmProfile {
 			Status: apiv1.BmProfileStatus{Status: "success", GlobalSettings: &apiv1.BmProfileGlobalSettings{Agents: []string{"agent-1"}}},
 		},
 		{
+			// the platform always assigns a public IP
+			Metadata: apiv1.ObjectMeta{Name: "bm-ip-always"},
+			Spec: apiv1.BmProfileSpec{
+				ProvisionerType: "non_bcm", Image: []string{"ubuntu-22"}, Datacenter: []string{"dc1"}, AssignPublicIP: "Enabled",
+			},
+			Status: apiv1.BmProfileStatus{Status: "success", GlobalSettings: &apiv1.BmProfileGlobalSettings{Agents: []string{"agent-1"}}},
+		},
+		{
 			Metadata: apiv1.ObjectMeta{Name: "bm-noip"},
 			Spec: apiv1.BmProfileSpec{
 				ProvisionerType: "non_bcm", Image: []string{"ubuntu-22"}, Datacenter: []string{"dc1", "dc2"}, AssignPublicIP: "Disabled",

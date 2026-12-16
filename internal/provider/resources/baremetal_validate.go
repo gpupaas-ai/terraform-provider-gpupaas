@@ -132,9 +132,10 @@ func validateBareMetalAgainstProfile(s bareMetalSpecModel, prior *bareMetalSpecM
 		switch {
 		case ip.ValueBool() && strings.EqualFold(p.Spec.AssignPublicIP, "Disabled"):
 			report(root.AtName("assign_public_ip"), changed, "Public IP not allowed", fmt.Sprintf("SKU %q does not assign public IPs (policy Disabled).", name))
-		case !ip.ValueBool() && strings.EqualFold(p.Spec.AssignPublicIP, "Enabled") && prior == nil:
-			diags.AddAttributeWarning(root.AtName("assign_public_ip"), "Public IP is always assigned",
-				fmt.Sprintf("SKU %q always assigns a public IP (policy Enabled); false has no effect.", name))
+		case !ip.ValueBool() && strings.EqualFold(p.Spec.AssignPublicIP, "Enabled"):
+			// the platform keeps the address on, so a configured false would differ from the refreshed true forever
+			report(root.AtName("assign_public_ip"), changed, "Public IP is always assigned",
+				fmt.Sprintf("SKU %q always assigns a public IP (policy Enabled): remove assign_public_ip or set it to true.", name))
 		}
 	}
 
