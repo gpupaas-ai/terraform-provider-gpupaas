@@ -77,7 +77,7 @@ output "login_user" {
 
 ### Optional
 
-- `desired_action` (String) A power action to run on the machine: `start`, `stop`, `power_cycle` (force power off and back on), `power_reset` (reset the hardware power state), `reboot`, or `reinstall_os` (reinstall the operating system from `image`: it wipes the machine's disks, it needs an existing machine, and it runs when the value changes, so set `none` and then `reinstall_os` again to repeat it). `start` and `stop` run only when the machine is not already in that power state; the other actions run when the value changes. An action runs during an apply that changes `desired_action`; Terraform does not undo a power change made outside Terraform. If an action fails, an error leaves the previous value in the state so the next apply retries it; on create it is only a warning, so the machine is not tainted. The platform decides which actions a machine accepts: its environment template lists them (the BCM node-provision template offers `start`, `stop`, `Power cycle`, `Power reset`, `Reinstall OS` and `Replace Instance`, and refuses `reboot`). When an action is refused the error lists what is accepted. Leave unset or `none` to do nothing.
+- `desired_action` (String) A power action to run on the machine: `start`, `stop`, `power_cycle` (force power off and back on), `power_reset` (reset the hardware power state), `reboot`, or `reinstall_os` (reinstall the operating system from `image`: it wipes the machine's disks, it needs an existing machine, and it runs when the value changes, so set `none` and then `reinstall_os` again to repeat it). An action runs during an apply that changes `desired_action`, and `start` and `stop` are skipped when the machine is already in that power state. Any other update, such as a label edit, never runs it again, so Terraform does not undo a power change made outside Terraform; to repeat an action, set `none` and then the action again. If an action fails, an error leaves the previous value in the state so the next apply retries it; on create it is only a warning, so the machine is not tainted. The platform decides which actions a machine accepts: its environment template lists them (the BCM node-provision template offers `start`, `stop`, `Power cycle`, `Power reset`, `Reinstall OS` and `Replace Instance`, and refuses `reboot`). When an action is refused the error lists what is accepted. Leave unset or `none` to do nothing.
 - `redeploy_trigger` (String) Forces the bare-metal instance to be redeployed with the configuration as it is now. Set it, or change it, to any string (a timestamp such as `2026-12-02T15:04:05Z` is the usual choice): the next apply sends the full configuration to the platform again and waits for the run, even when nothing else changed. Use it after a failed day-2 operation: the platform keeps the requested configuration, so the plan shows no changes although the bare-metal instance is not what you asked for. Changing the value again does it again; the same value does nothing. Removing the attribute does not redeploy. Do not set it to a value that changes on every plan (such as `timestamp()`), which would redeploy on every apply, and do not use it while an operation is still running. It has no effect on a create.
 - `timeouts` (Attributes) Time limits as durations such as `45m`. Defaults: create 60m, update 30m, delete 30m, action 20m. (see [below for nested schema](#nestedatt--timeouts))
 
@@ -97,8 +97,8 @@ Required:
 Optional:
 
 - `annotations` (Map of String) Key/value annotations propagated to the backend `metadata.annotations` field.
-- `description` (String) Optional free-form description. Maps to backend `metadata.description`.
-- `display_name` (String) Optional human-friendly name. Maps to backend `metadata.displayName`.
+- `description` (String) Optional free-form description. Maps to backend `metadata.description`. The platform cannot change it after the machine is created, so changing it replaces the machine.
+- `display_name` (String) Optional human-friendly name. Maps to backend `metadata.displayName`. The platform cannot change it after the machine is created, so changing it replaces the machine.
 - `labels` (Map of String) Key/value labels propagated to the backend `metadata.labels` field.
 - `workspace` (String) Workspace name that owns this resource. Maps to backend `metadata.workspace`.
 
@@ -176,16 +176,16 @@ Required:
 
 Optional:
 
-- `assign_public_ip` (Boolean) Assign a public IP. Allowed only when the SKU's public IP policy is `Enabled` or `CustomerSelectable`. Day-2: switch it on or off on a running machine (the console's Public IP Assignment edit); the machine is updated in place, not replaced, and the platform re-runs its workflow for about a minute.
-- `contract_term` (Number) Contract term in months, one the SKU offers.
+- `assign_public_ip` (Boolean) Assign a public IP. Allowed only when the SKU's public IP policy is `Enabled` or `CustomerSelectable`. Day-2: switch it on or off on a running machine (the console's Public IP Assignment edit); the machine is updated in place, not replaced, and the platform re-runs its workflow for about a minute. A SKU whose policy is `Enabled` always assigns a public IP: leave this out or set it to `true`, because `false` is refused at plan time.
+- `contract_term` (Number) Contract term in months, one the SKU offers. Changing it replaces the machine.
 - `datacenter` (String) Datacenter the machine is placed in, one of the SKU's datacenters. Defaults to the SKU's only datacenter. A machine cannot be moved to another datacenter, so changing it replaces the machine.
-- `hss_storage` (String) Name of a high-speed shared filesystem storage to mount.
-- `object_storage` (String) Name of an object storage to attach.
+- `hss_storage` (String) Name of a high-speed shared filesystem storage to mount. The platform mounts it when the machine is created, so changing it replaces the machine.
+- `object_storage` (String) Name of an object storage to attach. The platform attaches it when the machine is created, so changing it replaces the machine.
 - `security_group` (String) Name of an existing security group of the workspace. Day-2: change it, or remove the attribute to detach the group, on a running machine (the console's Security Group edit); the machine is updated in place, not replaced. The platform re-runs the machine's workflow for about a minute.
 - `ssh_key` (String) Name of an existing SSH key in the instance's workspace to install: the way to log in to the machine. There is no password attribute. The platform installs it when the machine is created and cannot change it afterwards, so naming another key replaces the machine. Changing the public key of the `gpupaas_ssh_key` resource does not.
-- `subnet` (String) Subnet of the VPC. Defaults to the SKU's subnet.
-- `user_data` (String, Sensitive) Cloud-init script as plain text; the platform encodes it. Kept as configured: the API's stored form is not compared. Marked sensitive because scripts often carry secrets (the platform's own cloud-init for cluster nodes embeds credentials), so it is hidden in plans and CLI output; it is still stored in the Terraform state, so protect the state.
-- `vpc` (String) VPC to attach the machine to. Defaults to the SKU's VPC.
+- `subnet` (String) Subnet of the VPC. Defaults to the SKU's subnet. A machine cannot be moved to another subnet, so changing it replaces the machine.
+- `user_data` (String, Sensitive) Cloud-init script as plain text; the platform encodes it. It runs at first boot, so changing a script that was set replaces the machine. Kept as configured: the API's stored form is not compared. Marked sensitive because scripts often carry secrets (the platform's own cloud-init for cluster nodes embeds credentials), so it is hidden in plans and CLI output; it is still stored in the Terraform state, so protect the state.
+- `vpc` (String) VPC to attach the machine to. Defaults to the SKU's VPC. A machine cannot be moved to another VPC, so changing it replaces the machine.
 
 Read-Only:
 
