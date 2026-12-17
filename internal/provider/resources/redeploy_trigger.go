@@ -36,6 +36,7 @@ func redeployTriggerAttribute(kind string) schema.StringAttribute {
 			"the requested configuration, so the plan shows no changes although the " + kind + " is not what you asked for. " +
 			"Changing the value again does it again; the same value does nothing. Removing the attribute does not redeploy. " +
 			"Do not set it to a value that changes on every plan (such as `timestamp()`), which would redeploy on every apply, " +
-			"and do not use it while an operation is still running. It has no effect on a create.",
+			"and do not use it while an operation is still running. It has no effect on a create. " +
+			"After a failed create that left the " + kind + " in the state as tainted, a plain apply destroys and creates it again; to retry in place instead, run `terraform untaint <address>`, then set or change this value and apply.",
 	}
 }

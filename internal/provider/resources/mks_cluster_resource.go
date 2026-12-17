@@ -170,7 +170,9 @@ func (r *mksClusterResource) Schema(_ context.Context, _ resource.SchemaRequest,
 			"On a controller that keeps a Kubernetes version per pool, the control plane and each worker pool upgrade independently: `kubernetes_version` is the control plane's, and a pool moves only when its own `kubernetes_version` is set. " +
 			"Use the `gpupaas_kubernetes_sku` data source to see which versions, SKUs, images and datacenters a profile allows; " +
 			"Terraform checks your values against the profile at plan time. " +
-			"A change that fails (a worker pool whose nodes do not join, for example) leaves the cluster holding the requested spec. When the platform offers the deployed configuration, Terraform reads what is really deployed, so the next plan shows the change again and an apply retries it.",
+			"A change that fails (a worker pool whose nodes do not join, for example) leaves the cluster holding the requested spec. When the platform offers the deployed configuration, Terraform reads what is really deployed, so the next plan shows the change again and an apply retries it. " +
+			"A create that ends with failed nodes leaves the cluster in the state as tainted, and a plain `terraform apply` then destroys it and creates it again, which on a large cluster rebuilds the healthy nodes too. " +
+			"To retry in place, run `terraform untaint <address>`, set or change `redeploy_trigger`, and apply: the platform provisions the cluster again from its stored spec and decides itself whether to redo only the failed nodes.",
 		Attributes: map[string]schema.Attribute{
 			"id": schema.StringAttribute{
 				Computed:            true,

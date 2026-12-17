@@ -98,7 +98,8 @@ func (r *bareMetalResource) Schema(_ context.Context, _ resource.SchemaRequest, 
 			"Creating the resource provisions a machine from the SKU's inventory and waits until it is running, which takes many minutes. " +
 			"Use the `gpupaas_bare_metal_sku` data source to see which images, datacenters and options a SKU allows; Terraform checks your values against it at plan time. " +
 			"Power actions (`start`, `stop`, `power_cycle`, `power_reset`) are driven by `desired_action`. " +
-			"A change that fails leaves the instance holding the requested spec. When the platform offers the deployed configuration, Terraform reads what is really deployed, so the next plan shows the change again and an apply retries it.",
+			"A change that fails leaves the instance holding the requested spec. When the platform offers the deployed configuration, Terraform reads what is really deployed, so the next plan shows the change again and an apply retries it. " +
+			"A create that fails leaves the instance in the state as tainted, and a plain `terraform apply` then destroys it and creates it again. To retry in place, run `terraform untaint <address>`, set or change `redeploy_trigger`, and apply.",
 		Attributes: map[string]schema.Attribute{
 			"id": schema.StringAttribute{
 				Computed:            true,
