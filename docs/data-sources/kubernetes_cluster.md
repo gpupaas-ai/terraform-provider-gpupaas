@@ -252,8 +252,6 @@ Read-Only:
 - `cni_version` (String)
 - `pod_subnet` (String)
 - `service_subnet` (String)
-- `subnet` (String)
-- `vpc` (String)
 
 
 <a id="nestedatt--spec--worker_pools"></a>

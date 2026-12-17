@@ -55,20 +55,30 @@ func TestTheControlPlaneHasOneOrThreeNodes(t *testing.T) {
 	}
 }
 
-func TestTheControlPlaneSizeCannotChangeAfterCreate(t *testing.T) {
+func TestTheControlPlaneCanGrowButNotShrink(t *testing.T) {
 	state, plan := plannedModel(), plannedModel()
+	// Growing from 1 to 3 (high availability) is allowed.
 	plan.Spec.ControlPlane.NodeCount = types.Int64Value(3)
 	var d diag.Diagnostics
 	validateMKSFixedAfterCreate(plan, state, &d)
-	if got := diagText(d, true); !strings.Contains(got, "can't be changed") || !strings.Contains(got, "high availability") {
-		t.Errorf("resize: %q", got)
+	if d.HasError() {
+		t.Errorf("grow: %s", diagText(d, true))
 	}
+	// Shrinking from 3 to 1 is not.
+	state.Spec.ControlPlane.NodeCount = types.Int64Value(3)
 	plan.Spec.ControlPlane.NodeCount = types.Int64Value(1)
+	d = nil
+	validateMKSFixedAfterCreate(plan, state, &d)
+	if got := diagText(d, true); !strings.Contains(got, "can't shrink") {
+		t.Errorf("shrink: %q", got)
+	}
+	plan.Spec.ControlPlane.NodeCount = types.Int64Value(3)
 	d = nil
 	validateMKSFixedAfterCreate(plan, state, &d)
 	if d.HasError() {
 		t.Errorf("same size: %s", diagText(d, true))
 	}
+	state.Spec.ControlPlane.NodeCount = types.Int64Value(1)
 	// A count known only after apply is not a change.
 	plan.Spec.ControlPlane.NodeCount = types.Int64Unknown()
 	d = nil
@@ -250,23 +260,96 @@ func TestShapeProblemsOfAnExistingClusterOnlyWarn(t *testing.T) {
 	}
 }
 
-func TestChangingTheOSImageWarnsThatThePoolIsReimaged(t *testing.T) {
+func TestChangingTheOSImageIsRefused(t *testing.T) {
 	state, plan := plannedModel(), plannedModel()
 	state.Spec.ControlPlane.OSImage, plan.Spec.ControlPlane.OSImage = str("ubuntu-24"), str("ubuntu-24")
 	state.Spec.WorkerPools[0].OSImage, plan.Spec.WorkerPools[0].OSImage = str("ubuntu-24"), str("ubuntu-26")
 	var d diag.Diagnostics
-	warnMKSReimage(plan, state, &d)
-	got := diagText(d, false)
-	if d.HasError() || !strings.Contains(got, `worker pool "a"`) || !strings.Contains(got, "ubuntu-24") || !strings.Contains(got, "ubuntu-26") || strings.Contains(got, "control plane") {
-		t.Errorf("warnings: %q", got)
+	validateMKSImageFixed(plan, state, &d)
+	got := diagText(d, true)
+	if !strings.Contains(got, `worker pool "a"`) || !strings.Contains(got, "ubuntu-24") || !strings.Contains(got, "ubuntu-26") || strings.Contains(got, "control plane") {
+		t.Errorf("errors: %q", got)
 	}
-	// A pool that is new, or that leaves the image out, is not re-imaged by this plan.
+	// The control plane is refused the same way.
+	plan.Spec.WorkerPools[0].OSImage = str("ubuntu-24")
+	plan.Spec.ControlPlane.OSImage = str("ubuntu-26")
+	d = nil
+	validateMKSImageFixed(plan, state, &d)
+	if got := diagText(d, true); !strings.Contains(got, "the control plane") {
+		t.Errorf("control plane: %q", got)
+	}
+	// A pool that is new, or that leaves the image out, is not judged.
+	plan.Spec.ControlPlane.OSImage = str("ubuntu-24")
 	plan.Spec.WorkerPools[0].OSImage = types.StringNull()
 	plan.Spec.WorkerPools = append(plan.Spec.WorkerPools, mksWorkerPoolModel{Name: str("new"), OSImage: str("ubuntu-26")})
 	d = nil
-	warnMKSReimage(plan, state, &d)
+	validateMKSImageFixed(plan, state, &d)
 	if len(d) != 0 {
-		t.Errorf("unexpected warnings: %q", diagText(d, false))
+		t.Errorf("unexpected diagnostics: %q", diagText(d, true))
+	}
+}
+
+func TestTheControlPlaneNameAndDedicatedCannotChange(t *testing.T) {
+	run := func(edit func(was, now *mksControlPlaneModel)) string {
+		state, plan := plannedModel(), plannedModel()
+		state.Spec.ControlPlane.Name, plan.Spec.ControlPlane.Name = str("control-plane"), str("control-plane")
+		edit(state.Spec.ControlPlane, plan.Spec.ControlPlane)
+		var d diag.Diagnostics
+		validateMKSFixedAfterCreate(plan, state, &d)
+		return diagText(d, true)
+	}
+	if got := run(func(was, now *mksControlPlaneModel) {}); got != "" {
+		t.Errorf("no change: %q", got)
+	}
+	if got := run(func(was, now *mksControlPlaneModel) { now.Name = str("cp-2") }); !strings.Contains(got, "can't be renamed") || !strings.Contains(got, `"control-plane"`) {
+		t.Errorf("rename: %q", got)
+	}
+	if got := run(func(was, now *mksControlPlaneModel) { now.Dedicated = types.BoolValue(true) }); !strings.Contains(got, "dedicated can't be changed") {
+		t.Errorf("dedicated on: %q", got)
+	}
+	if got := run(func(was, now *mksControlPlaneModel) {
+		was.Dedicated = types.BoolValue(true)
+		now.Dedicated = types.BoolNull()
+	}); !strings.Contains(got, "dedicated can't be changed") {
+		t.Errorf("dedicated removed: %q", got)
+	}
+	// Unset and false are the same, and a value known only after apply is not judged.
+	if got := run(func(was, now *mksControlPlaneModel) {
+		was.Dedicated = types.BoolNull()
+		now.Dedicated = types.BoolValue(false)
+	}); got != "" {
+		t.Errorf("unset to false: %q", got)
+	}
+	if got := run(func(was, now *mksControlPlaneModel) {
+		now.Dedicated, now.Name = types.BoolUnknown(), types.StringUnknown()
+	}); got != "" {
+		t.Errorf("unknown: %q", got)
+	}
+}
+
+func TestTheCNICannotChange(t *testing.T) {
+	net := func(name, version string) *mksNetworkingModel {
+		return &mksNetworkingModel{PodSubnet: types.StringNull(), ServiceSubnet: types.StringNull(), CNIName: str(name), CNIVersion: str(version)}
+	}
+	run := func(was, now *mksNetworkingModel) string {
+		state, plan := plannedModel(), plannedModel()
+		state.Spec.Networking, plan.Spec.Networking = was, now
+		var d diag.Diagnostics
+		validateMKSNetworkingFixed(plan, state, &d)
+		return diagText(d, true)
+	}
+	if got := run(net("Calico", "3.32.2"), net("Calico", "3.32.2")); got != "" {
+		t.Errorf("no change: %q", got)
+	}
+	if got := run(net("Calico", "3.32.2"), net("Calico", "3.33.0")); !strings.Contains(got, "cni_version") || !strings.Contains(got, "can't be changed") {
+		t.Errorf("version: %q", got)
+	}
+	if got := run(net("Calico", "3.32.2"), net("Cilium", "3.32.2")); !strings.Contains(got, "cni_name") {
+		t.Errorf("name: %q", got)
+	}
+	// A CNI the plan leaves to the platform is not a change.
+	if got := run(net("Calico", "3.32.2"), &mksNetworkingModel{CNIName: types.StringUnknown(), CNIVersion: types.StringNull()}); got != "" {
+		t.Errorf("left to the platform: %q", got)
 	}
 }
 
@@ -546,23 +629,29 @@ func TestModifyPlanRunsTheChecksOfTheReference(t *testing.T) {
 	state.Spec.ControlPlane.OSImage = str("ubuntu-24")
 	state.Spec.WorkerPools[0].NodeCount = types.Int64Value(3)
 
-	// An image change warns that the pool is re-imaged, and does not fail.
+	// An image change is refused at plan time.
 	plan := state
 	cp := *state.Spec.ControlPlane
 	cp.OSImage = str("ubuntu-26")
 	plan.Spec.ControlPlane = &cp
-	d := modifyPlan(t, plan, &state)
-	if d.HasError() || !strings.Contains(diagText(d, false), "re-images the pool") {
-		t.Errorf("image change: errors %q warnings %q", diagText(d, true), diagText(d, false))
+	if d := modifyPlan(t, plan, &state); !strings.Contains(diagText(d, true), "OS image can't be changed") {
+		t.Errorf("image change: errors %q", diagText(d, true))
 	}
 
-	// The control plane cannot be resized.
+	// The control plane can grow, and cannot shrink.
 	plan = state
 	cp = *state.Spec.ControlPlane
 	cp.NodeCount = types.Int64Value(3)
 	plan.Spec.ControlPlane = &cp
-	if d := modifyPlan(t, plan, &state); !strings.Contains(diagText(d, true), "can't be changed") {
-		t.Errorf("control plane resize: %q", diagText(d, true))
+	if d := modifyPlan(t, plan, &state); d.HasError() {
+		t.Errorf("control plane growth: %q", diagText(d, true))
+	}
+	grown := state
+	gcp := *state.Spec.ControlPlane
+	gcp.NodeCount = types.Int64Value(3)
+	grown.Spec.ControlPlane = &gcp
+	if d := modifyPlan(t, state, &grown); !strings.Contains(diagText(d, true), "can't shrink") {
+		t.Errorf("control plane shrink: %q", diagText(d, true))
 	}
 
 	// A new cluster with two control-plane nodes is refused, and with an inline key.
@@ -577,7 +666,7 @@ func TestModifyPlanRunsTheChecksOfTheReference(t *testing.T) {
 	// The same problems in a cluster that already has them only warn, so that an unrelated update goes through.
 	old := plannedModel()
 	old.Spec.ControlPlane.NodeCount = types.Int64Value(5)
-	d = modifyPlan(t, old, &old)
+	d := modifyPlan(t, old, &old)
 	if d.HasError() || !strings.Contains(diagText(d, false), "not blocking this plan") {
 		t.Errorf("an existing cluster with 5 control-plane nodes: errors %q warnings %q", diagText(d, true), diagText(d, false))
 	}

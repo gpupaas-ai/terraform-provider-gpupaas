@@ -14,14 +14,14 @@ import (
 
 // The control plane takes labels, annotations, taints, a dedicated flag and component overrides, and the cluster takes
 // kubelet arguments. They are sent on create, an edit is an in-place update, an unchanged configuration plans nothing,
-// and removing them from the configuration clears what Terraform set.
+// and removing them from the configuration clears what Terraform set (dedicated stays: it cannot change).
 func TestAccMKSCluster_controlPlaneFieldsAndKubelet(t *testing.T) {
 	srv := newPoolsMock(t, clusterapi.Options{})
 	cfg := func(maxpods, auditAge string, withAll bool) string {
-		cp, spec := "", ""
+		// dedicated is fixed once the cluster exists, so every step keeps it.
+		cp, spec := "\n      dedicated = true", ""
 		if withAll {
-			cp = fmt.Sprintf(`
-      dedicated = true
+			cp += fmt.Sprintf(`
       labels    = { role = "control" }
       taints    = [{ key = "cp", value = "only", effect = "NoSchedule" }]
       component_overrides = {

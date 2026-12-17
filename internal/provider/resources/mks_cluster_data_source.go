@@ -99,7 +99,6 @@ func (d *mksClusterDataSource) Schema(_ context.Context, _ datasource.SchemaRequ
 						"name": dsschema.StringAttribute{Computed: true}, "version": dsschema.StringAttribute{Computed: true},
 					}},
 					"networking": dsschema.SingleNestedAttribute{Computed: true, Attributes: map[string]dsschema.Attribute{
-						"vpc": dsschema.StringAttribute{Computed: true}, "subnet": dsschema.StringAttribute{Computed: true},
 						"pod_subnet": dsschema.StringAttribute{Computed: true}, "service_subnet": dsschema.StringAttribute{Computed: true},
 						"cni_name": dsschema.StringAttribute{Computed: true}, "cni_version": dsschema.StringAttribute{Computed: true},
 					}},

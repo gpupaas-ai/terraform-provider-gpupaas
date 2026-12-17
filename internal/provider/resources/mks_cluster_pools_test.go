@@ -583,29 +583,19 @@ func TestAutomaticPoolWhoseSizeTheServerOmitsIsNotAChange(t *testing.T) {
 	}
 }
 
-// A controller that places nodes per pool clears the cluster-level VPC and subnet.
-func TestClusterLevelNetworkTheControllerClearsIsNeitherResentNorReportedAsDrift(t *testing.T) {
-	cur := serverCluster()
-	cur.Spec.Networking.VPC, cur.Spec.Networking.Subnet = "", ""
+// The VPC and subnet belong to the pools and the control plane: the cluster-level ones are never sent, and a
+// controller that still reports them is not read back into the state.
+func TestTheClusterLevelVPCAndSubnetAreNeitherSentNorKept(t *testing.T) {
+	cur := serverCluster() // reports a cluster-level VPC and subnet, as an older controller does
 	plan := plannedModel()
 	plan.Spec.WorkerPools[0].NodeCount = types.Int64Value(2) // what the cluster holds
-	plan.Spec.Networking = &mksNetworkingModel{VPC: str("x"), Subnet: str("y"), PodSubnet: types.StringNull(), ServiceSubnet: types.StringNull(), CNIName: types.StringNull(), CNIVersion: types.StringNull()}
+	plan.Spec.Networking = &mksNetworkingModel{PodSubnet: types.StringNull(), ServiceSubnet: types.StringNull(), CNIName: types.StringNull(), CNIVersion: types.StringNull()}
 
-	if !sameRequest(buildMKSCluster(plan, cur), cur) {
-		t.Error("a cluster-level VPC the controller clears makes every apply a redeploy")
+	if nw := buildMKSCluster(plan, nil).Spec.Networking; nw.VPC != "" || nw.Subnet != "" {
+		t.Errorf("create sent a cluster-level network: %+v", nw)
 	}
-	if got := mksClusterModelFromServer(plan, cur, nil, false).Spec.Networking; got.VPC.ValueString() != "x" || got.Subnet.ValueString() != "y" {
-		t.Errorf("the configured VPC and subnet must stay in the state: %+v", got)
-	}
-	// A create still sends them: controllers that use them need them.
-	if nw := buildMKSCluster(plan, nil).Spec.Networking; nw.VPC != "x" || nw.Subnet != "y" {
-		t.Errorf("create: %+v", nw)
-	}
-	// Not configured and not reported: null, never an unknown value left over from the plan.
-	plain := plannedModel()
-	plain.Spec.Networking = &mksNetworkingModel{VPC: types.StringUnknown(), Subnet: types.StringUnknown()}
-	if got := mksClusterModelFromServer(plain, cur, nil, false).Spec.Networking; got.VPC.IsUnknown() || got.Subnet.IsUnknown() {
-		t.Errorf("computed values must be known after apply: %+v", got)
+	if got := mksClusterModelFromServer(plan, cur, nil, false).Spec.Networking; got == nil {
+		t.Error("the networking block is lost")
 	}
 }
 

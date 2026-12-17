@@ -66,7 +66,7 @@ func (r *mksClusterResource) Schema(_ context.Context, _ resource.SchemaRequest,
 	groupAttrs := func(isControlPlane bool) map[string]schema.Attribute {
 		attrs := map[string]schema.Attribute{
 			"datacenter": schema.StringAttribute{Optional: true, MarkdownDescription: "Datacenter of the nodes. Nodes are always placed in the cluster's `spec.location`, so leave this out (or set it equal to `spec.location`): a per-pool datacenter is not supported."},
-			"os_image":   schema.StringAttribute{Required: true, MarkdownDescription: "Operating system image, one of the profile's images. Changing it on an existing pool re-images the pool's nodes (a rolling replacement)."},
+			"os_image":   schema.StringAttribute{Required: true, MarkdownDescription: "Operating system image, one of the profile's images. It cannot change once the group exists: to use another image, add a new worker pool with it and remove the old one."},
 			"sku_name":   schema.StringAttribute{Required: true, MarkdownDescription: "Compute SKU for the nodes (a bare-metal or VM profile name), one of the profile's SKUs. The GPU model and the GPU count per node come from the SKU (for a VM SKU from the preset whose name is the `sku_name`); a pool cannot choose them."},
 			"sku_type":   schema.StringAttribute{Optional: true, MarkdownDescription: "`BMAAS` (bare metal) or `VMAAS` (virtual machines). The platform stamps it from the SKU."},
 			"network": schema.SingleNestedAttribute{
@@ -104,7 +104,7 @@ func (r *mksClusterResource) Schema(_ context.Context, _ resource.SchemaRequest,
 		if isControlPlane {
 			attrs["dedicated"] = schema.BoolAttribute{
 				Optional:            true,
-				MarkdownDescription: "Dedicate the control plane: workloads do not run on it, so the cluster needs at least one worker pool (the plan fails with none).",
+				MarkdownDescription: "Dedicate the control plane: workloads do not run on it, so the cluster needs at least one worker pool (the plan fails with none). It cannot change once the cluster exists.",
 			}
 			overrideAttrs := func(component string) schema.Attribute {
 				return schema.SingleNestedAttribute{
@@ -135,8 +135,8 @@ func (r *mksClusterResource) Schema(_ context.Context, _ resource.SchemaRequest,
 					"so naming another key replaces the cluster. Changing the public key of the `gpupaas_ssh_key` resource does not.",
 				PlanModifiers: []planmodifier.String{stringplanmodifier.RequiresReplace()},
 			}
-			attrs["node_count"] = schema.Int64Attribute{Required: true, MarkdownDescription: "Number of control-plane nodes: `1`, or `3` for high availability. It cannot change once the cluster exists."}
-			attrs["name"] = schema.StringAttribute{Optional: true, Computed: true, Default: stringdefault.StaticString("control-plane"), MarkdownDescription: "Name of the control-plane group."}
+			attrs["node_count"] = schema.Int64Attribute{Required: true, MarkdownDescription: "Number of control-plane nodes: `1`, or `3` for high availability. You can raise it later (for example from 1 to 3); the platform cannot remove control-plane nodes, so lowering it fails the plan."}
+			attrs["name"] = schema.StringAttribute{Optional: true, Computed: true, Default: stringdefault.StaticString("control-plane"), MarkdownDescription: "Name of the control-plane group. It cannot change once the cluster exists."}
 			attrs["scaling_mode"] = schema.StringAttribute{Optional: true, Computed: true, Default: stringdefault.StaticString("manual"), MarkdownDescription: "Scaling mode; the control plane is always `manual`."}
 			attrs["compute_type"] = schema.StringAttribute{Computed: true, PlanModifiers: useState, MarkdownDescription: "`CPU`, `GPU` or `CUSTOM` (a bare-metal SKU without a catalog GPU), derived by the platform from the SKU."}
 		} else {
@@ -211,19 +211,17 @@ func (r *mksClusterResource) Schema(_ context.Context, _ resource.SchemaRequest,
 						Computed:      true,
 						PlanModifiers: []planmodifier.Object{objectplanmodifier.UseStateForUnknown()},
 						Attributes: map[string]schema.Attribute{
-							"vpc":            schema.StringAttribute{Optional: true, Computed: true, PlanModifiers: useState},
-							"subnet":         schema.StringAttribute{Optional: true, Computed: true, PlanModifiers: useState},
 							"pod_subnet":     schema.StringAttribute{Optional: true, Computed: true, PlanModifiers: useState, MarkdownDescription: "Pod CIDR, for example `10.244.0.0/16`."},
 							"service_subnet": schema.StringAttribute{Optional: true, Computed: true, PlanModifiers: useState, MarkdownDescription: "Service CIDR, for example `10.96.0.0/12`."},
-							"cni_name":       schema.StringAttribute{Optional: true, Computed: true, PlanModifiers: useState, MarkdownDescription: "CNI plug-in, for example `Calico`."},
-							"cni_version":    schema.StringAttribute{Optional: true, Computed: true, PlanModifiers: useState},
+							"cni_name":       schema.StringAttribute{Optional: true, Computed: true, PlanModifiers: useState, MarkdownDescription: "CNI plug-in, for example `Calico`. It cannot change once the cluster exists."},
+							"cni_version":    schema.StringAttribute{Optional: true, Computed: true, PlanModifiers: useState, MarkdownDescription: "Version of the CNI plug-in. It cannot change once the cluster exists."},
 						},
-						MarkdownDescription: "Network settings. Defaults come from the profile. Controllers of release v3.1.41 and later place nodes per pool and clear the cluster-level `vpc` and `subnet`: set `network` on each pool instead.",
+						MarkdownDescription: "Pod and service CIDRs and the CNI. Defaults come from the profile. The VPC and subnet are not set here: each pool, and the control plane, takes its own `network`.",
 					},
 					"control_plane": schema.SingleNestedAttribute{
 						Required:            true,
 						Attributes:          groupAttrs(true),
-						MarkdownDescription: "The control-plane nodes: 1 node, or 3 for high availability. The size is fixed once the cluster exists (the platform cannot convert a cluster to high availability), so create it with 3 nodes if you need that.",
+						MarkdownDescription: "The control-plane nodes: 1 node, or 3 for high availability. You can raise the size later (for example from 1 to 3 for high availability) but not lower it.",
 					},
 					"worker_pools": schema.ListNestedAttribute{
 						Optional:            true,

@@ -772,8 +772,8 @@ func TestAccMKSCluster_renameAndResizeTheControlPlaneIsPlannedAsAReplacement(t *
 		CheckDestroy:             checkMKSGone(srv),
 		Steps: []resource.TestStep{
 			{Config: base},
-			// A resize alone cannot be done in place: refused at plan, the cluster is left alone.
-			{Config: resized, PlanOnly: true, ExpectError: errRe("The control plane size can't be changed")},
+			// A resize alone is an in-place change: the control plane may grow.
+			{Config: resized, PlanOnly: true, ExpectNonEmptyPlan: true},
 			// With a new name the cluster is replaced, so the new control plane may have 3 nodes: a plan, not an error.
 			{Config: renamed, PlanOnly: true, ExpectNonEmptyPlan: true},
 			// Put the config back so the destroy check sees the original cluster.

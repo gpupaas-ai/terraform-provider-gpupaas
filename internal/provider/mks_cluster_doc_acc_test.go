@@ -16,9 +16,10 @@ import (
 // that release's rules (PerPoolNetwork): the control plane size, the pool datacenter, SSH keys and node
 // access, annotations, the metadata fast path, and the discovery, status and audit data sources.
 
-func TestAccMKSCluster_theControlPlaneHasOneOrThreeNodesAndKeepsItsSize(t *testing.T) {
+func TestAccMKSCluster_theControlPlaneHasOneOrThreeNodesAndCanGrowButNotShrink(t *testing.T) {
 	srv := newPoolsMock(t, clusterapi.Options{})
 	base := poolsConfig(srv.URL, "1.35", cpNetwork, "")
+	grown := strings.Replace(base, "node_count = 1", "node_count = 3", 1)
 	resource.Test(t, resource.TestCase{
 		ProtoV6ProviderFactories: protoFactories(),
 		CheckDestroy:             checkMKSGone(srv),
@@ -26,13 +27,45 @@ func TestAccMKSCluster_theControlPlaneHasOneOrThreeNodesAndKeepsItsSize(t *testi
 			{Config: strings.Replace(base, "node_count = 1", "node_count = 2", 1), PlanOnly: true, ExpectError: errRe("1 node, or 3 for high availability")},
 			{Config: strings.Replace(base, "node_count = 1", "node_count = 5", 1), PlanOnly: true, ExpectError: errRe("1 node, or 3 for high availability")},
 			{Config: base, Check: resource.TestCheckResourceAttr(mksAddr, "spec.control_plane.node_count", "1")},
-			// The platform cannot convert a running cluster to high availability: the plan says so.
-			{Config: strings.Replace(base, "node_count = 1", "node_count = 3", 1), PlanOnly: true, ExpectError: errRe("can't be changed")},
+			// The control plane grows in place to 3 (high availability) ...
+			{Config: grown, Check: resource.ComposeAggregateTestCheckFunc(
+				resource.TestCheckResourceAttr(mksAddr, "spec.control_plane.node_count", "3"),
+				checkCluster(srv, func(c *apiv1.MKSCluster) error {
+					if n := c.Spec.ControlPlane.Scaling.Count; n != 3 {
+						return fmt.Errorf("the platform holds %d control-plane nodes, want 3", n)
+					}
+					return nil
+				}),
+			)},
+			{Config: grown, PlanOnly: true},
+			// ... and never shrinks: the plan says so.
+			{Config: base, PlanOnly: true, ExpectError: errRe("can't shrink")},
 		},
 	})
-	if n := countMKS(srv, "POST "); n != 1 {
-		t.Fatalf("the refused plans reached the API: %v", srv.Requests())
+}
+
+// What the platform fixes when the cluster is created is refused at plan time (RC-58382, RC-58384, RC-58385):
+// the control plane's name and dedicated, the CNI and the OS image.
+func TestAccMKSCluster_whatTheClusterFixesAtCreateIsRefusedAtPlan(t *testing.T) {
+	srv := newPoolsMock(t, clusterapi.Options{})
+	base := poolsConfig(srv.URL, "1.35", cpNetwork, pool("a", 1))
+	withCP := func(edit string) string {
+		return strings.Replace(base, "node_count = 1", "node_count = 1\n      "+edit, 1)
 	}
+	resource.Test(t, resource.TestCase{
+		ProtoV6ProviderFactories: protoFactories(),
+		CheckDestroy:             checkMKSGone(srv),
+		Steps: []resource.TestStep{
+			{Config: base},
+			{Config: withCP(`name = "cp-renamed"`), PlanOnly: true, ExpectError: errRe("can't be renamed")},
+			{Config: withCP(`dedicated = true`), PlanOnly: true, ExpectError: errRe("dedicated can't be changed")},
+			{Config: withCP(`dedicated = false`), PlanOnly: true, ExpectNonEmptyPlan: true}, // unset to false is a plain update, not an error
+			{Config: strings.Replace(base, `os_image   = "ubuntu-26"`, `os_image   = "ubuntu-24"`, 1), PlanOnly: true, ExpectError: errRe("OS image can't be changed")},
+			{Config: poolsConfigWith(srv.URL, "1.35", cpNetwork, pool("a", 1), `    networking = { cni_name = "Cilium" }`, ""), PlanOnly: true, ExpectError: errRe("The CNI can't be changed")},
+			{Config: poolsConfigWith(srv.URL, "1.35", cpNetwork, pool("a", 1), `    networking = { cni_version = "9.9.9" }`, ""), PlanOnly: true, ExpectError: errRe("The CNI can't be changed")},
+			{Config: base, PlanOnly: true},
+		},
+	})
 }
 
 func TestAccMKSCluster_aPoolDatacenterMustBeTheLocation(t *testing.T) {

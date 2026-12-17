@@ -17,8 +17,6 @@ type mksBlueprintModel struct {
 }
 
 type mksNetworkingModel struct {
-	VPC           types.String `tfsdk:"vpc"`
-	Subnet        types.String `tfsdk:"subnet"`
 	PodSubnet     types.String `tfsdk:"pod_subnet"`
 	ServiceSubnet types.String `tfsdk:"service_subnet"`
 	CNIName       types.String `tfsdk:"cni_name"`
@@ -259,12 +257,6 @@ func buildMKSClusterAfter(plan mksResourceModel, current *apiv1.MKSCluster, prio
 				*dst = v.ValueString()
 			}
 		}
-		// Controllers that take the network per pool clear the cluster-level VPC and subnet (they read back
-		// empty). Sending them again would make every apply look like a change, so an update leaves them.
-		if !clusterNetworkCleared(current) {
-			assign(&nw.VPC, n.VPC)
-			assign(&nw.Subnet, n.Subnet)
-		}
 		assign(&nw.PodSubnet, n.PodSubnet)
 		assign(&nw.ServiceSubnet, n.ServiceSubnet)
 		if set(n.CNIName) || set(n.CNIVersion) {
@@ -358,24 +350,6 @@ func buildMKSClusterAfter(plan mksResourceModel, current *apiv1.MKSCluster, prio
 	}
 	obj.Spec = spec
 	return obj
-}
-
-// clusterNetworkCleared reports that the cluster holds no cluster-level VPC and subnet: a controller that
-// places nodes per pool has dropped them.
-func clusterNetworkCleared(current *apiv1.MKSCluster) bool {
-	return current != nil && current.Spec.Networking != nil && current.Spec.Networking.VPC == "" && current.Spec.Networking.Subnet == ""
-}
-
-// keepIfServerEmpty returns the server value, or the configured one when the server reports none (a
-// controller that clears a field it was given), or null when neither exists.
-func keepIfServerEmpty(configured types.String, server string) types.String {
-	if server != "" {
-		return types.StringValue(server)
-	}
-	if set(configured) {
-		return configured
-	}
-	return types.StringNull()
 }
 
 // mksGroupInput is what the user configured for a control plane or a worker pool, in one shape for both.
@@ -1067,11 +1041,7 @@ func mksClusterModelFromServer(base mksResourceModel, srv *apiv1.MKSCluster, nod
 	}
 	spec.Networking = nil
 	if n := s.Networking; n != nil {
-		var cfgVPC, cfgSubnet types.String
-		if base.Spec.Networking != nil {
-			cfgVPC, cfgSubnet = base.Spec.Networking.VPC, base.Spec.Networking.Subnet
-		}
-		m := &mksNetworkingModel{VPC: keepIfServerEmpty(cfgVPC, n.VPC), Subnet: keepIfServerEmpty(cfgSubnet, n.Subnet), PodSubnet: nullableString(n.PodSubnet), ServiceSubnet: nullableString(n.ServiceSubnet), CNIName: types.StringNull(), CNIVersion: types.StringNull()}
+		m := &mksNetworkingModel{PodSubnet: nullableString(n.PodSubnet), ServiceSubnet: nullableString(n.ServiceSubnet), CNIName: types.StringNull(), CNIVersion: types.StringNull()}
 		if n.CNI != nil {
 			m.CNIName, m.CNIVersion = nullableString(n.CNI.Name), nullableString(n.CNI.Version)
 		}

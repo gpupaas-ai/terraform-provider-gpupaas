@@ -293,13 +293,12 @@ func TestAccMKSCluster_automaticScalingPool(t *testing.T) {
 	})
 }
 
-// A controller that places nodes per pool clears the cluster-level VPC and subnet. A configuration that
-// still sets them must create, stay stable and never be sent again for that reason.
-func TestAccMKSCluster_clusterLevelNetworkTheControllerClears(t *testing.T) {
+// The VPC and subnet belong to the control plane and the pools. The cluster has no vpc or subnet of its own to
+// set, and the provider never sends one.
+func TestAccMKSCluster_noClusterLevelVPCOrSubnet(t *testing.T) {
 	srv := newPoolsMock(t, clusterapi.Options{PlatformAdditions: true})
-	var posts int
-	cfg := func(extra string) string {
-		return poolsConfigWith(srv.URL, "1.35", cpNetwork, gpuPool(""), `    networking = { vpc = "legacy-vpc", subnet = "legacy-subnet" }`, extra)
+	cfg := func(specExtra string) string {
+		return poolsConfigWith(srv.URL, "1.35", cpNetwork, gpuPool(""), specExtra, "")
 	}
 	resource.Test(t, resource.TestCase{
 		ProtoV6ProviderFactories: protoFactories(),
@@ -308,26 +307,17 @@ func TestAccMKSCluster_clusterLevelNetworkTheControllerClears(t *testing.T) {
 			{
 				Config: cfg(""),
 				Check: resource.ComposeAggregateTestCheckFunc(
-					resource.TestCheckResourceAttr(mksAddr, "spec.networking.vpc", "legacy-vpc"),
-					resource.TestCheckResourceAttr(mksAddr, "spec.networking.subnet", "legacy-subnet"),
+					resource.TestCheckNoResourceAttr(mksAddr, "spec.networking.vpc"),
+					resource.TestCheckNoResourceAttr(mksAddr, "spec.networking.subnet"),
 					checkCluster(srv, func(c *apiv1.MKSCluster) error {
-						if c.Spec.Networking.VPC != "" {
-							return fmt.Errorf("the mock should have cleared the cluster-level VPC")
+						if c.Spec.Networking != nil && (c.Spec.Networking.VPC != "" || c.Spec.Networking.Subnet != "") {
+							return fmt.Errorf("a cluster-level network was sent: %+v", c.Spec.Networking)
 						}
 						return nil
 					}),
-					func(*terraform.State) error { posts = countMKS(srv, "POST "); return nil },
 				),
 			},
-			{
-				Config: cfg(`  timeouts = { update = "30m" }`),
-				Check: func(*terraform.State) error {
-					if n := countMKS(srv, "POST "); n != posts {
-						return fmt.Errorf("a cluster-level network the controller clears made the cluster be sent again (%d POSTs, was %d)", n, posts)
-					}
-					return nil
-				},
-			},
+			{Config: cfg(""), PlanOnly: true},
 		},
 	})
 }

@@ -79,7 +79,8 @@ func (r *mksClusterResource) ModifyPlan(ctx context.Context, req resource.Modify
 		if !mksIsReplaced(plan, *prior) {
 			validateMKSFixedAfterCreate(plan, *prior, &resp.Diagnostics)
 		}
-		warnMKSReimage(plan, *prior, &resp.Diagnostics)
+		validateMKSImageFixed(plan, *prior, &resp.Diagnostics)
+		validateMKSNetworkingFixed(plan, *prior, &resp.Diagnostics)
 		validateMKSPoolNames(plan, prior, &resp.Diagnostics)
 		validateMKSUpgrade(plan, *prior, &resp.Diagnostics)
 		if resp.Diagnostics.HasError() {
@@ -458,7 +459,8 @@ func mksIsReplaced(plan, state mksResourceModel) bool {
 }
 
 // validateMKSFixedAfterCreate rejects a change to what a pool fixes at creation: its network and its boot
-// disk. The platform refuses it too, but only after the apply has started; the way out is a new pool.
+// disk, and a control plane that shrinks. The platform refuses it too, but only after the apply has started;
+// the way out is a new pool.
 func validateMKSFixedAfterCreate(plan, state mksResourceModel, diags *diag.Diagnostics) {
 	root := path.Root("spec")
 	check := func(at path.Path, label string, was, now mksGroupInput) {
@@ -474,10 +476,12 @@ func validateMKSFixedAfterCreate(plan, state mksResourceModel, diags *diag.Diagn
 	if plan.Spec.ControlPlane != nil && state.Spec.ControlPlane != nil {
 		check(root.AtName("control_plane"), "the control plane", state.Spec.ControlPlane.input(), plan.Spec.ControlPlane.input())
 		was, now := state.Spec.ControlPlane.NodeCount, plan.Spec.ControlPlane.NodeCount
-		if !was.IsNull() && !was.IsUnknown() && !now.IsNull() && !now.IsUnknown() && was.ValueInt64() != now.ValueInt64() {
-			diags.AddAttributeError(root.AtName("control_plane").AtName("node_count"), "The control plane size can't be changed",
-				fmt.Sprintf("The control plane has %d node(s) and cannot be resized: the platform cannot convert a cluster to high availability (it answers \"not implemented\"). Create a new cluster with %d control-plane nodes instead.", was.ValueInt64(), now.ValueInt64()))
+		// The control plane can grow (1 to 3 nodes for high availability) but never shrink.
+		if !was.IsNull() && !was.IsUnknown() && !now.IsNull() && !now.IsUnknown() && now.ValueInt64() < was.ValueInt64() {
+			diags.AddAttributeError(root.AtName("control_plane").AtName("node_count"), "The control plane can't shrink",
+				fmt.Sprintf("The control plane has %d node(s) and the platform can only add control-plane nodes, not remove them. Set node_count to %d or more, or create a new cluster with %d control-plane node(s).", was.ValueInt64(), was.ValueInt64(), now.ValueInt64()))
 		}
+		checkFixedControlPlane(root.AtName("control_plane"), state.Spec.ControlPlane, plan.Spec.ControlPlane, diags)
 	}
 	was := map[string]mksWorkerPoolModel{}
 	for _, wp := range state.Spec.WorkerPools {
@@ -490,18 +494,18 @@ func validateMKSFixedAfterCreate(plan, state mksResourceModel, diags *diag.Diagn
 	}
 }
 
-// warnMKSReimage warns that a changed os_image re-images the pool: the platform replaces its nodes in a rolling
-// update.
-func warnMKSReimage(plan, state mksResourceModel, diags *diag.Diagnostics) {
+// validateMKSImageFixed rejects a changed os_image: the platform does not re-image the nodes of a group that exists.
+// The way out is a new pool with the other image, then removing the old one.
+func validateMKSImageFixed(plan, state mksResourceModel, diags *diag.Diagnostics) {
 	root := path.Root("spec")
-	warn := func(at path.Path, label string, was, now types.String) {
+	check := func(at path.Path, label string, was, now types.String) {
 		if set(was) && set(now) && was.ValueString() != now.ValueString() {
-			diags.AddAttributeWarning(at.AtName("os_image"), "Changing the OS image re-images the pool",
-				fmt.Sprintf("The OS image of %s changes from %q to %q. The platform re-images the pool's nodes (a rolling replacement); workloads on them are evicted.", label, was.ValueString(), now.ValueString()))
+			diags.AddAttributeError(at.AtName("os_image"), "A group's OS image can't be changed",
+				fmt.Sprintf("The OS image of %s can't change after it is created (it is %q, the plan has %q). Add a new worker pool with the other image, move the workloads, then remove this one.", label, was.ValueString(), now.ValueString()))
 		}
 	}
 	if plan.Spec.ControlPlane != nil && state.Spec.ControlPlane != nil {
-		warn(root.AtName("control_plane"), "the control plane", state.Spec.ControlPlane.OSImage, plan.Spec.ControlPlane.OSImage)
+		check(root.AtName("control_plane"), "the control plane", state.Spec.ControlPlane.OSImage, plan.Spec.ControlPlane.OSImage)
 	}
 	was := map[string]mksWorkerPoolModel{}
 	for _, wp := range state.Spec.WorkerPools {
@@ -509,7 +513,46 @@ func warnMKSReimage(plan, state mksResourceModel, diags *diag.Diagnostics) {
 	}
 	for i, wp := range plan.Spec.WorkerPools {
 		if old, ok := was[wp.Name.ValueString()]; ok {
-			warn(root.AtName("worker_pools").AtListIndex(i), fmt.Sprintf("worker pool %q", wp.Name.ValueString()), old.OSImage, wp.OSImage)
+			check(root.AtName("worker_pools").AtListIndex(i), fmt.Sprintf("worker pool %q", wp.Name.ValueString()), old.OSImage, wp.OSImage)
+		}
+	}
+}
+
+// checkFixedControlPlane rejects a change to what the control plane fixes at creation: its name and whether it is
+// dedicated (RC-58382, RC-58385).
+func checkFixedControlPlane(at path.Path, was, now *mksControlPlaneModel, diags *diag.Diagnostics) {
+	if set(was.Name) && set(now.Name) && was.Name.ValueString() != now.Name.ValueString() {
+		diags.AddAttributeError(at.AtName("name"), "The control plane can't be renamed",
+			fmt.Sprintf("The control plane is named %q and the plan has %q. The name is fixed once the cluster exists: set name back to %q, or leave it out if that is the default.", was.Name.ValueString(), now.Name.ValueString(), was.Name.ValueString()))
+	}
+	if now.Dedicated.IsUnknown() {
+		return
+	}
+	// A dedicated left out of the configuration means false.
+	wasValue, nowValue := !was.Dedicated.IsNull() && was.Dedicated.ValueBool(), !now.Dedicated.IsNull() && now.Dedicated.ValueBool()
+	if wasValue != nowValue {
+		diags.AddAttributeError(at.AtName("dedicated"), "dedicated can't be changed",
+			fmt.Sprintf("The control plane has dedicated = %t and the plan has %t. Whether the control plane runs workloads is fixed once the cluster exists. Create a new cluster to change it.", wasValue, nowValue))
+	}
+}
+
+// validateMKSNetworkingFixed rejects a changed CNI (RC-58384): neither the plug-in nor its version can change on a
+// cluster that exists.
+func validateMKSNetworkingFixed(plan, state mksResourceModel, diags *diag.Diagnostics) {
+	if plan.Spec.Networking == nil || state.Spec.Networking == nil {
+		return
+	}
+	at := path.Root("spec").AtName("networking")
+	for _, f := range []struct {
+		attr     string
+		was, now types.String
+	}{
+		{"cni_name", state.Spec.Networking.CNIName, plan.Spec.Networking.CNIName},
+		{"cni_version", state.Spec.Networking.CNIVersion, plan.Spec.Networking.CNIVersion},
+	} {
+		if set(f.was) && set(f.now) && f.was.ValueString() != f.now.ValueString() {
+			diags.AddAttributeError(at.AtName(f.attr), "The CNI can't be changed",
+				fmt.Sprintf("%s is %q and the plan has %q. The platform does not change the CNI plug-in or its version on a cluster that exists. Create a new cluster to use another one.", f.attr, f.was.ValueString(), f.now.ValueString()))
 		}
 	}
 }

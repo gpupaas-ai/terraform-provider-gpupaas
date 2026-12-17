@@ -22,7 +22,7 @@ resource "gpupaas_kubernetes_cluster" "demo" {
     location           = "default-dc" # one of the profile's datacenters; all nodes are placed here
 
     control_plane = {
-      node_count = 1              # 1, or 3 for high availability; fixed once the cluster exists
+      node_count = 1              # 1, or 3 for high availability; can grow, never shrink
       sku_name   = "bmaas-test-1" # one of the profile's SKUs
       os_image   = "ubuntu-26"    # one of the profile's images
       ssh_key    = "cluster-key"  # the name of an SSH key resource; installed on every node of the cluster
