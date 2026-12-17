@@ -736,6 +736,11 @@ func (m *fakeVMInstances) Get(_ context.Context, name string, _ gpupaas.GetOptio
 	return nil, notFound("virtual machine", name)
 }
 
+// DeployedConfig answers as a platform that does not send one: the plain read is all there is.
+func (m *fakeVMInstances) DeployedConfig(context.Context, string) (*apiv1.VMDeployedConfig, error) {
+	return nil, nil
+}
+
 func (m *fakeVMInstances) List(_ context.Context, _ gpupaas.ListOptions) (*apiv1.VMInstanceList, error) {
 	out := &apiv1.VMInstanceList{TypeMeta: apiv1.TypeMeta{APIVersion: "dev.envmgmt.io/v1", Kind: "VirtualMachineList"}}
 	for _, x := range m.f.vmInstances {

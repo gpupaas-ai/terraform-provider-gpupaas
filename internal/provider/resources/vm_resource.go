@@ -74,6 +74,7 @@ func (r *vmResource) Schema(_ context.Context, _ resource.SchemaRequest, resp *r
 			"Creating the resource provisions the VM on a host of the SKU's datacenter and waits until it is running. " +
 			"Use the `gpupaas_virtual_machine_sku` data source to see which images, sizes (presets), datacenters and options a SKU allows; Terraform checks your values against it at plan time. " +
 			"Power actions (`start`, `stop`, `reboot`) are driven by `desired_action`. " +
+			"A change that fails leaves the VM holding the requested spec. When the platform offers the deployed configuration, Terraform reads what is really deployed, so the next plan shows the change again and an apply retries it. " +
 			"The platform does not store `metadata.display_name` and `metadata.description` for a VM: Terraform keeps them as configured, but they do not show up in the console.",
 		Attributes: map[string]schema.Attribute{
 			"id": schema.StringAttribute{
@@ -388,12 +389,23 @@ func (r *vmResource) Read(ctx context.Context, req resource.ReadRequest, resp *r
 	if resp.Diagnostics.HasError() {
 		return
 	}
-	srv, err := r.machines(state.Metadata.Project.ValueString(), state.Metadata.Workspace.ValueString()).Get(ctx, state.Metadata.Name.ValueString(), gpupaas.GetOptions{})
+	machines := r.machines(state.Metadata.Project.ValueString(), state.Metadata.Workspace.ValueString())
+	srv, err := machines.Get(ctx, state.Metadata.Name.ValueString(), gpupaas.GetOptions{})
 	if err != nil {
 		handleAPIError(&resp.Diagnostics, err, "Read VM", func() { resp.State.RemoveResource(ctx) })
 		return
 	}
+	// A failed day-2 change has already replaced the requested spec the plain read returns: read what is deployed.
+	srv, overlaid := asDeployedVM(ctx, machines, srv)
 	model := vmModelFromServer(ctx, state, srv, true, &resp.Diagnostics)
+	if overlaid {
+		// The conversion keeps a configured value when the platform reports none, and keeps the configured user data
+		// always: both hide a change that failed. Show what is deployed.
+		showDeployed(&model.Spec.SecurityGroup, srv.Spec.SecurityGroup)
+		showDeployed(&model.Spec.SharedStorage, srv.Spec.SharedStorage)
+		showDeployed(&model.Spec.SSHKey, srv.Spec.SSHKey)
+		showDeployed(&model.Spec.UserData, srv.Spec.UserData)
+	}
 	// After an import the preset is unknown (the platform keeps the size, not the preset name): name the SKU's
 	// preset that matches, so a configuration that uses spec.preset shows no difference.
 	if state.Spec.Type.IsNull() || state.Spec.Type.IsUnknown() {
@@ -448,7 +460,10 @@ func (r *vmResource) Update(ctx context.Context, req resource.UpdateRequest, res
 	// previous trigger until the run has finished, so a failed redeploy shows again in the next plan.
 	redeploy := redeployRequested(plan.RedeployTrigger, state.RedeployTrigger)
 	interim.RedeployTrigger = state.RedeployTrigger
-	if redeploy || !sameVMRequest(obj, current) {
+	// What counts is what is deployed: after a failed change the requested spec already holds it, so comparing with
+	// that would call the retry "no change".
+	deployed, _ := asDeployedVM(ctx, machines, current)
+	if redeploy || !sameVMRequest(obj, deployed) {
 		stored, err := machines.Update(ctx, obj, gpupaas.UpdateOptions{})
 		if err != nil {
 			handleAPIError(&resp.Diagnostics, err, "Update VM", nil)
@@ -464,8 +479,14 @@ func (r *vmResource) Update(ctx context.Context, req resource.UpdateRequest, res
 			r.addVMFailure(ctx, &resp.Diagnostics, "VM update failed", project, workspace, name, err)
 			return
 		}
+		if done != nil {
+			waitVMDeployed(ctx, machines, name, done)
+		}
 		// A resize the platform did not apply must not look like a success: the VM keeps its old disk, and the state
 		// shows the size the platform holds.
+		if done != nil {
+			done, _ = asDeployedVM(ctx, machines, done)
+		}
 		if want := plan.Spec.BootDiskSize; want.ValueInt64() > 0 && want.ValueInt64() != state.Spec.BootDiskSize.ValueInt64() && done != nil &&
 			done.Spec.BootDiskSize != 0 && int64(done.Spec.BootDiskSize) != want.ValueInt64() {
 			resp.Diagnostics.AddError("The platform did not resize the boot disk",
