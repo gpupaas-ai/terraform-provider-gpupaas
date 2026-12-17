@@ -42,7 +42,7 @@ resource "gpupaas_kubernetes_cluster" "demo" {
       os_image   = "ubuntu-26"    # one of the profile's images
       ssh_key    = "cluster-key"  # the name of an SSH key resource; installed on every node of the cluster
 
-      # The network is fixed once the group exists. security_group is optional.
+      # Changing vpc or subnet replaces the cluster. security_group is optional and cannot change.
       network = { vpc = "vpc-a", subnet = "subnet-control", security_group = "control" }
 
       # Optional. Labels, annotations and taints of the control-plane nodes, as on a worker pool.
@@ -251,7 +251,7 @@ Required:
 
 - `control_plane` (Attributes) The control-plane nodes: 1 node, or 3 for high availability. You can raise the size later (for example from 1 to 3 for high availability) but not lower it. (see [below for nested schema](#nestedatt--spec--control_plane))
 - `kubernetes_version` (String) Kubernetes version, for example `1.36` (the platform resolves the latest patch) or `v1.36.4`. Changing it upgrades the cluster, or the control plane only on a controller that keeps a version per pool: the worker pools then stay where they are until their own `kubernetes_version` is set.
-- `location` (String) Datacenter the cluster and all its nodes are placed in, one of the profile's datacenters.
+- `location` (String) Datacenter the cluster and all its nodes are placed in, one of the profile's datacenters. Changing it replaces the cluster.
 - `profile_name` (String) The cluster profile (Kubernetes SKU) to create the cluster from. Changing it replaces the cluster.
 
 Optional:
@@ -269,24 +269,24 @@ Optional:
 
 Required:
 
-- `network` (Attributes) VPC, subnet and security group of the nodes. `vpc` and `subnet` are required for every group. The network is fixed once the pool exists: to use another one, add a new pool and remove the old one. (see [below for nested schema](#nestedatt--spec--control_plane--network))
+- `network` (Attributes) VPC, subnet and security group of the nodes. `vpc` and `subnet` are required for every group. Changing `vpc` or `subnet` replaces the whole cluster (the nodes are already placed); the `security_group` cannot change once the pool exists. (see [below for nested schema](#nestedatt--spec--control_plane--network))
 - `node_count` (Number) Number of control-plane nodes: `1`, or `3` for high availability. You can raise it later (for example from 1 to 3); the platform cannot remove control-plane nodes, so lowering it fails the plan.
-- `os_image` (String) Operating system image, one of the profile's images. It cannot change once the group exists: to use another image, add a new worker pool with it and remove the old one.
-- `sku_name` (String) Compute SKU for the nodes (a bare-metal or VM profile name), one of the profile's SKUs. The GPU model and the GPU count per node come from the SKU (for a VM SKU from the preset whose name is the `sku_name`); a pool cannot choose them.
+- `os_image` (String) Operating system image, one of the profile's images. The platform cannot change it on a group that exists, so changing it replaces the whole cluster (the control plane and every pool).
+- `sku_name` (String) Compute SKU for the nodes (a bare-metal or VM profile name), one of the profile's SKUs. The GPU model and the GPU count per node come from the SKU (for a VM SKU from the preset whose name is the `sku_name`); a pool cannot choose them. Changing it replaces the whole cluster.
 - `ssh_key` (String) Name of an existing SSH key resource of the workspace to install on every node of the cluster (the control plane and all worker pools); an inline public key is not accepted. This is the way to log in to the nodes: there is no password attribute. The platform installs it when the cluster is created and cannot change it afterwards, so naming another key replaces the cluster. Changing the public key of the `gpupaas_ssh_key` resource does not.
 
 Optional:
 
 - `annotations` (Map of String) Kubernetes annotations of the group's nodes. The map replaces the group's annotations.
 - `assign_public_ip` (Boolean) Give the nodes a public IP. The platform assigns public IPs to all worker nodes or to none, so every worker pool must carry the same value.
-- `boot_disk_size_gb` (Number) Boot disk of each node in GB, for pools of virtual machines only (bare-metal pools refuse it). It must lie inside the range of the compute SKU. Fixed once the pool exists.
+- `boot_disk_size_gb` (Number) Boot disk of each node in GB, for pools of virtual machines only (bare-metal pools refuse it). It must lie inside the range of the compute SKU. Changing it replaces the whole cluster.
 - `component_overrides` (Attributes) Customize the control-plane components. Arguments set outside Terraform (in the console) are kept. (see [below for nested schema](#nestedatt--spec--control_plane--component_overrides))
 - `datacenter` (String) Datacenter of the nodes. Nodes are always placed in the cluster's `spec.location`, so leave this out (or set it equal to `spec.location`): a per-pool datacenter is not supported.
 - `dedicated` (Boolean) Dedicate the control plane: workloads do not run on it, so the cluster needs at least one worker pool (the plan fails with none). It cannot change once the cluster exists.
 - `labels` (Map of String) Kubernetes labels of the group's nodes. The map replaces the group's labels.
-- `name` (String) Name of the control-plane group. It cannot change once the cluster exists.
+- `name` (String) Name of the control-plane group. Changing it replaces the cluster.
 - `scaling_mode` (String) Scaling mode; the control plane is always `manual`.
-- `sku_type` (String) `BMAAS` (bare metal) or `VMAAS` (virtual machines). The platform stamps it from the SKU.
+- `sku_type` (String) `BMAAS` (bare metal) or `VMAAS` (virtual machines). The platform stamps it from the SKU. Changing it replaces the whole cluster.
 - `taints` (Attributes List) Kubernetes taints of the group's nodes. The list replaces the group's taints. (see [below for nested schema](#nestedatt--spec--control_plane--taints))
 
 Read-Only:
@@ -382,10 +382,10 @@ Optional:
 
 Optional:
 
-- `cni_name` (String) CNI plug-in, for example `Calico`. It cannot change once the cluster exists.
-- `cni_version` (String) Version of the CNI plug-in. It cannot change once the cluster exists.
-- `pod_subnet` (String) Pod CIDR, for example `10.244.0.0/16`.
-- `service_subnet` (String) Service CIDR, for example `10.96.0.0/12`.
+- `cni_name` (String) CNI plug-in, for example `Calico`. Changing it replaces the cluster.
+- `cni_version` (String) Version of the CNI plug-in. Changing it replaces the cluster.
+- `pod_subnet` (String) Pod CIDR, for example `10.244.0.0/16`. Changing it replaces the cluster.
+- `service_subnet` (String) Service CIDR, for example `10.96.0.0/12`. Changing it replaces the cluster.
 
 
 <a id="nestedatt--spec--worker_pools"></a>
@@ -394,15 +394,15 @@ Optional:
 Required:
 
 - `name` (String) Name of the worker pool. It identifies the pool: renaming one removes it and adds a new one.
-- `network` (Attributes) VPC, subnet and security group of the nodes. `vpc` and `subnet` are required for every group. The network is fixed once the pool exists: to use another one, add a new pool and remove the old one. (see [below for nested schema](#nestedatt--spec--worker_pools--network))
-- `os_image` (String) Operating system image, one of the profile's images. It cannot change once the group exists: to use another image, add a new worker pool with it and remove the old one.
-- `sku_name` (String) Compute SKU for the nodes (a bare-metal or VM profile name), one of the profile's SKUs. The GPU model and the GPU count per node come from the SKU (for a VM SKU from the preset whose name is the `sku_name`); a pool cannot choose them.
+- `network` (Attributes) VPC, subnet and security group of the nodes. `vpc` and `subnet` are required for every group. Changing `vpc` or `subnet` replaces the whole cluster (the nodes are already placed); the `security_group` cannot change once the pool exists. (see [below for nested schema](#nestedatt--spec--worker_pools--network))
+- `os_image` (String) Operating system image, one of the profile's images. The platform cannot change it on a group that exists, so changing it replaces the whole cluster (the control plane and every pool).
+- `sku_name` (String) Compute SKU for the nodes (a bare-metal or VM profile name), one of the profile's SKUs. The GPU model and the GPU count per node come from the SKU (for a VM SKU from the preset whose name is the `sku_name`); a pool cannot choose them. Changing it replaces the whole cluster.
 
 Optional:
 
 - `annotations` (Map of String) Kubernetes annotations of the group's nodes. The map replaces the group's annotations.
 - `assign_public_ip` (Boolean) Give the nodes a public IP. The platform assigns public IPs to all worker nodes or to none, so every worker pool must carry the same value.
-- `boot_disk_size_gb` (Number) Boot disk of each node in GB, for pools of virtual machines only (bare-metal pools refuse it). It must lie inside the range of the compute SKU. Fixed once the pool exists.
+- `boot_disk_size_gb` (Number) Boot disk of each node in GB, for pools of virtual machines only (bare-metal pools refuse it). It must lie inside the range of the compute SKU. Changing it replaces the whole cluster.
 - `datacenter` (String) Datacenter of the nodes. Nodes are always placed in the cluster's `spec.location`, so leave this out (or set it equal to `spec.location`): a per-pool datacenter is not supported.
 - `kubernetes_version` (String) Kubernetes version of the pool's nodes, for example `1.35` (the platform resolves the latest patch) or `v1.35.4`. A pool is upgraded on its own: set this to the next minor version. A pool is never above the control plane (`spec.kubernetes_version`), never more than three minor versions below it, moves one minor version at a time and never down. Left out, the pool stays at the version it runs (shown here), so raising `spec.kubernetes_version` upgrades the control plane only; to upgrade the whole cluster, set the pool versions in the same apply. A new pool is created at the control plane's version. Needs a controller that keeps a version per pool.
 - `labels` (Map of String) Kubernetes labels of the group's nodes. The map replaces the group's labels.
@@ -410,7 +410,7 @@ Optional:
 - `min_nodes` (Number) Smallest size of an automatic pool. Only with `scaling_mode = "automatic"`.
 - `node_count` (Number) Number of nodes. Required with `scaling_mode = "manual"`. With `scaling_mode = "automatic"` leave it out: the platform starts a new pool at `min_nodes`, the autoscaler then moves the size between `min_nodes` and `max_nodes`, and Terraform does not set it back. A value given for an automatic pool is only a starting size between the bounds, and is ignored for a pool that already runs.
 - `scaling_mode` (String) `manual` (a fixed `node_count`, the default) or `automatic` (between `min_nodes` and `max_nodes`).
-- `sku_type` (String) `BMAAS` (bare metal) or `VMAAS` (virtual machines). The platform stamps it from the SKU.
+- `sku_type` (String) `BMAAS` (bare metal) or `VMAAS` (virtual machines). The platform stamps it from the SKU. Changing it replaces the whole cluster.
 - `taints` (Attributes List) Kubernetes taints of the group's nodes. The list replaces the group's taints. (see [below for nested schema](#nestedatt--spec--worker_pools--taints))
 
 <a id="nestedatt--spec--worker_pools--network"></a>

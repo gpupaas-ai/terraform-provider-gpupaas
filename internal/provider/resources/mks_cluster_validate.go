@@ -46,6 +46,7 @@ func (r *mksClusterResource) ModifyPlan(ctx context.Context, req resource.Modify
 	if req.Plan.Raw.IsNull() || r.pd == nil {
 		return
 	}
+	markMKSReplacements(ctx, req, resp)
 	keepStableOnUpdate(ctx, req, resp, clusterStableStatus...)
 	keepClusterStatusWhenNothingDeploys(ctx, req, resp)
 	keepStatusWhenSettled(ctx, req, resp, settledStatus...)
@@ -76,11 +77,9 @@ func (r *mksClusterResource) ModifyPlan(ctx context.Context, req resource.Modify
 	}
 	if prior != nil {
 		// A replaced cluster is built new from the plan, so what an existing cluster fixes at create does not apply.
-		if !mksIsReplaced(plan, *prior) {
+		if !mksIsReplaced(plan, *prior) && len(resp.RequiresReplace) == 0 {
 			validateMKSFixedAfterCreate(plan, *prior, &resp.Diagnostics)
 		}
-		validateMKSImageFixed(plan, *prior, &resp.Diagnostics)
-		validateMKSNetworkingFixed(plan, *prior, &resp.Diagnostics)
 		validateMKSPoolNames(plan, prior, &resp.Diagnostics)
 		validateMKSUpgrade(plan, *prior, &resp.Diagnostics)
 		if resp.Diagnostics.HasError() {
@@ -458,19 +457,17 @@ func mksIsReplaced(plan, state mksResourceModel) bool {
 	return differs(plan.Metadata.Name, state.Metadata.Name) || differs(plan.Metadata.Project, state.Metadata.Project) || differs(plan.Metadata.Workspace, state.Metadata.Workspace)
 }
 
-// validateMKSFixedAfterCreate rejects a change to what a pool fixes at creation: its network and its boot
-// disk, and a control plane that shrinks. The platform refuses it too, but only after the apply has started;
-// the way out is a new pool.
+// validateMKSFixedAfterCreate rejects the changes of an existing cluster that neither the platform nor a
+// replacement covers: a pool's security group, a control plane that shrinks, and dedicated. The platform refuses them
+// too, but only after the apply has started. A change to a mandatory field that is fixed at create is not here: it
+// replaces the cluster (markMKSReplacements).
 func validateMKSFixedAfterCreate(plan, state mksResourceModel, diags *diag.Diagnostics) {
 	root := path.Root("spec")
 	check := func(at path.Path, label string, was, now mksGroupInput) {
-		if networkConfigured(was.Network) && networkConfigured(now.Network) && !networkUnknown(now.Network) && !sameNetworkModel(was.Network, now.Network) {
-			diags.AddAttributeError(at.AtName("network"), "A pool's network can't be changed",
-				fmt.Sprintf("The network of %s can't change after the pool is created (its nodes are already placed in it). Add a new pool with the other network, move the workloads, then remove this one.", label))
-		}
-		if !was.BootDiskSizeGB.IsNull() && !now.BootDiskSizeGB.IsNull() && !now.BootDiskSizeGB.IsUnknown() && was.BootDiskSizeGB.ValueInt64() != now.BootDiskSizeGB.ValueInt64() {
-			diags.AddAttributeError(at.AtName("boot_disk_size_gb"), "A pool's boot disk can't be changed",
-				fmt.Sprintf("The boot disk size of %s can't change after the pool is created. Add a new pool with the other size, then remove this one.", label))
+		if networkConfigured(was.Network) && networkConfigured(now.Network) && !networkUnknown(now.Network) &&
+			set(was.Network.SecurityGroup) && set(now.Network.SecurityGroup) && was.Network.SecurityGroup.ValueString() != now.Network.SecurityGroup.ValueString() {
+			diags.AddAttributeError(at.AtName("network").AtName("security_group"), "A pool's security group can't be changed",
+				fmt.Sprintf("The security group of %s can't change after the pool is created. Add a new pool with the other security group, move the workloads, then remove this one.", label))
 		}
 	}
 	if plan.Spec.ControlPlane != nil && state.Spec.ControlPlane != nil {
@@ -481,7 +478,7 @@ func validateMKSFixedAfterCreate(plan, state mksResourceModel, diags *diag.Diagn
 			diags.AddAttributeError(root.AtName("control_plane").AtName("node_count"), "The control plane can't shrink",
 				fmt.Sprintf("The control plane has %d node(s) and the platform can only add control-plane nodes, not remove them. Set node_count to %d or more, or create a new cluster with %d control-plane node(s).", was.ValueInt64(), was.ValueInt64(), now.ValueInt64()))
 		}
-		checkFixedControlPlane(root.AtName("control_plane"), state.Spec.ControlPlane, plan.Spec.ControlPlane, diags)
+		checkDedicatedFixed(root.AtName("control_plane"), state.Spec.ControlPlane, plan.Spec.ControlPlane, diags)
 	}
 	was := map[string]mksWorkerPoolModel{}
 	for _, wp := range state.Spec.WorkerPools {
@@ -494,18 +491,44 @@ func validateMKSFixedAfterCreate(plan, state mksResourceModel, diags *diag.Diagn
 	}
 }
 
-// validateMKSImageFixed rejects a changed os_image: the platform does not re-image the nodes of a group that exists.
-// The way out is a new pool with the other image, then removing the old one.
-func validateMKSImageFixed(plan, state mksResourceModel, diags *diag.Diagnostics) {
-	root := path.Root("spec")
-	check := func(at path.Path, label string, was, now types.String) {
+// markMKSReplacements plans a replacement when a mandatory field the platform fixes at create changes: the control
+// plane's name, SKU, image, boot disk and network, the same for each worker pool (matched by name), and the cluster's
+// pod and service CIDRs and CNI. A value left out of the configuration, or known only after apply, is not a change.
+func markMKSReplacements(ctx context.Context, req resource.ModifyPlanRequest, resp *resource.ModifyPlanResponse) {
+	if req.State.Raw.IsNull() || req.Plan.Raw.IsNull() {
+		return
+	}
+	var plan, state mksResourceModel
+	if decodePlanKeepingUnknowns(ctx, req.Plan, &plan).HasError() || decodeState(ctx, req.State, &state).HasError() {
+		return
+	}
+	resp.RequiresReplace = append(resp.RequiresReplace, mksReplacements(plan, state)...)
+}
+
+func mksReplacements(plan, state mksResourceModel) path.Paths {
+	var out path.Paths
+	differs := func(at path.Path, was, now types.String) {
 		if set(was) && set(now) && was.ValueString() != now.ValueString() {
-			diags.AddAttributeError(at.AtName("os_image"), "A group's OS image can't be changed",
-				fmt.Sprintf("The OS image of %s can't change after it is created (it is %q, the plan has %q). Add a new worker pool with the other image, move the workloads, then remove this one.", label, was.ValueString(), now.ValueString()))
+			out = append(out, at)
 		}
 	}
+	group := func(at path.Path, was, now mksGroupInput) {
+		differs(at.AtName("os_image"), was.OSImage, now.OSImage)
+		differs(at.AtName("sku_name"), was.SKUName, now.SKUName)
+		differs(at.AtName("sku_type"), was.SKUType, now.SKUType)
+		if !was.BootDiskSizeGB.IsNull() && !now.BootDiskSizeGB.IsNull() && !now.BootDiskSizeGB.IsUnknown() && was.BootDiskSizeGB.ValueInt64() != now.BootDiskSizeGB.ValueInt64() {
+			out = append(out, at.AtName("boot_disk_size_gb"))
+		}
+		if networkConfigured(was.Network) && networkConfigured(now.Network) {
+			differs(at.AtName("network").AtName("vpc"), was.Network.VPC, now.Network.VPC)
+			differs(at.AtName("network").AtName("subnet"), was.Network.Subnet, now.Network.Subnet)
+		}
+	}
+	root := path.Root("spec")
 	if plan.Spec.ControlPlane != nil && state.Spec.ControlPlane != nil {
-		check(root.AtName("control_plane"), "the control plane", state.Spec.ControlPlane.OSImage, plan.Spec.ControlPlane.OSImage)
+		at := root.AtName("control_plane")
+		group(at, state.Spec.ControlPlane.input(), plan.Spec.ControlPlane.input())
+		differs(at.AtName("name"), state.Spec.ControlPlane.Name, plan.Spec.ControlPlane.Name)
 	}
 	was := map[string]mksWorkerPoolModel{}
 	for _, wp := range state.Spec.WorkerPools {
@@ -513,47 +536,29 @@ func validateMKSImageFixed(plan, state mksResourceModel, diags *diag.Diagnostics
 	}
 	for i, wp := range plan.Spec.WorkerPools {
 		if old, ok := was[wp.Name.ValueString()]; ok {
-			check(root.AtName("worker_pools").AtListIndex(i), fmt.Sprintf("worker pool %q", wp.Name.ValueString()), old.OSImage, wp.OSImage)
+			group(root.AtName("worker_pools").AtListIndex(i), old.input(), wp.input())
 		}
 	}
+	if plan.Spec.Networking != nil && state.Spec.Networking != nil {
+		at, was, now := root.AtName("networking"), state.Spec.Networking, plan.Spec.Networking
+		differs(at.AtName("pod_subnet"), was.PodSubnet, now.PodSubnet)
+		differs(at.AtName("service_subnet"), was.ServiceSubnet, now.ServiceSubnet)
+		differs(at.AtName("cni_name"), was.CNIName, now.CNIName)
+		differs(at.AtName("cni_version"), was.CNIVersion, now.CNIVersion)
+	}
+	return out
 }
 
-// checkFixedControlPlane rejects a change to what the control plane fixes at creation: its name and whether it is
-// dedicated (RC-58382, RC-58385).
-func checkFixedControlPlane(at path.Path, was, now *mksControlPlaneModel, diags *diag.Diagnostics) {
-	if set(was.Name) && set(now.Name) && was.Name.ValueString() != now.Name.ValueString() {
-		diags.AddAttributeError(at.AtName("name"), "The control plane can't be renamed",
-			fmt.Sprintf("The control plane is named %q and the plan has %q. The name is fixed once the cluster exists: set name back to %q, or leave it out if that is the default.", was.Name.ValueString(), now.Name.ValueString(), was.Name.ValueString()))
-	}
+// checkDedicatedFixed rejects a changed dedicated (RC-58382). It is optional, so it does not replace the cluster: the
+// platform fixes it at create and the plan says so. A dedicated left out of the configuration means false.
+func checkDedicatedFixed(at path.Path, was, now *mksControlPlaneModel, diags *diag.Diagnostics) {
 	if now.Dedicated.IsUnknown() {
 		return
 	}
-	// A dedicated left out of the configuration means false.
 	wasValue, nowValue := !was.Dedicated.IsNull() && was.Dedicated.ValueBool(), !now.Dedicated.IsNull() && now.Dedicated.ValueBool()
 	if wasValue != nowValue {
 		diags.AddAttributeError(at.AtName("dedicated"), "dedicated can't be changed",
 			fmt.Sprintf("The control plane has dedicated = %t and the plan has %t. Whether the control plane runs workloads is fixed once the cluster exists. Create a new cluster to change it.", wasValue, nowValue))
-	}
-}
-
-// validateMKSNetworkingFixed rejects a changed CNI (RC-58384): neither the plug-in nor its version can change on a
-// cluster that exists.
-func validateMKSNetworkingFixed(plan, state mksResourceModel, diags *diag.Diagnostics) {
-	if plan.Spec.Networking == nil || state.Spec.Networking == nil {
-		return
-	}
-	at := path.Root("spec").AtName("networking")
-	for _, f := range []struct {
-		attr     string
-		was, now types.String
-	}{
-		{"cni_name", state.Spec.Networking.CNIName, plan.Spec.Networking.CNIName},
-		{"cni_version", state.Spec.Networking.CNIVersion, plan.Spec.Networking.CNIVersion},
-	} {
-		if set(f.was) && set(f.now) && f.was.ValueString() != f.now.ValueString() {
-			diags.AddAttributeError(at.AtName(f.attr), "The CNI can't be changed",
-				fmt.Sprintf("%s is %q and the plan has %q. The platform does not change the CNI plug-in or its version on a cluster that exists. Create a new cluster to use another one.", f.attr, f.was.ValueString(), f.now.ValueString()))
-		}
 	}
 }
 

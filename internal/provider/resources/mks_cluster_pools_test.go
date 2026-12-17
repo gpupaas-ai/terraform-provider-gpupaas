@@ -404,7 +404,7 @@ func TestShapeChecksOfThePoolSettings(t *testing.T) {
 	}
 }
 
-func TestAPoolNetworkAndBootDiskCannotChangeAfterCreate(t *testing.T) {
+func TestAPoolSecurityGroupCannotChangeAfterCreate(t *testing.T) {
 	prior := plannedModel()
 	prior.Spec.ControlPlane.Network = netModel("v", "c0", "")
 	prior.Spec.WorkerPools = []mksWorkerPoolModel{poolPlan()}
@@ -424,20 +424,18 @@ func TestAPoolNetworkAndBootDiskCannotChangeAfterCreate(t *testing.T) {
 	if got := run(func(*mksResourceModel) {}); got != "" {
 		t.Errorf("no change: %s", got)
 	}
-	if got := run(func(p *mksResourceModel) { p.Spec.WorkerPools[0].Network = netModel("vpc-a", "other", "sg-1") }); !strings.Contains(got, "network can't be changed") {
-		t.Errorf("subnet change: %q", got)
+	// A different VPC or subnet replaces the cluster instead (TestFixedMandatoryFieldsReplaceTheCluster).
+	if got := run(func(p *mksResourceModel) { p.Spec.WorkerPools[0].Network = netModel("vpc-a", "other", "sg-1") }); got != "" {
+		t.Errorf("subnet change is a replacement, not an error: %q", got)
 	}
-	if got := run(func(p *mksResourceModel) { p.Spec.WorkerPools[0].Network = netModel("vpc-a", "sub-1", "sg-9") }); !strings.Contains(got, "network can't be changed") {
+	if got := run(func(p *mksResourceModel) { p.Spec.WorkerPools[0].Network = netModel("vpc-a", "sub-1", "sg-9") }); !strings.Contains(got, "security group can't be changed") {
 		t.Errorf("security group change: %q", got)
 	}
 	if got := run(func(p *mksResourceModel) { p.Spec.WorkerPools[0].Network = netModel("vpc-a", "sub-1", "") }); got != "" {
 		t.Errorf("a security group left out keeps the pool's one: %q", got)
 	}
-	if got := run(func(p *mksResourceModel) { p.Spec.WorkerPools[0].BootDiskSizeGB = types.Int64Value(100) }); !strings.Contains(got, "boot disk can't be changed") {
-		t.Errorf("boot disk change: %q", got)
-	}
-	if got := run(func(p *mksResourceModel) { p.Spec.ControlPlane.Network = netModel("v", "c9", "") }); !strings.Contains(got, "network can't be changed") {
-		t.Errorf("control plane network change: %q", got)
+	if got := run(func(p *mksResourceModel) { p.Spec.ControlPlane.Network = netModel("v", "c0", "sg-9") }); got != "" {
+		t.Errorf("a control plane security group set for the first time: %q", got)
 	}
 	// A pool with a new name is a new pool: it may take any network.
 	if got := run(func(p *mksResourceModel) {

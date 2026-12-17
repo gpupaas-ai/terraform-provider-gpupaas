@@ -66,13 +66,13 @@ func (r *mksClusterResource) Schema(_ context.Context, _ resource.SchemaRequest,
 	groupAttrs := func(isControlPlane bool) map[string]schema.Attribute {
 		attrs := map[string]schema.Attribute{
 			"datacenter": schema.StringAttribute{Optional: true, MarkdownDescription: "Datacenter of the nodes. Nodes are always placed in the cluster's `spec.location`, so leave this out (or set it equal to `spec.location`): a per-pool datacenter is not supported."},
-			"os_image":   schema.StringAttribute{Required: true, MarkdownDescription: "Operating system image, one of the profile's images. It cannot change once the group exists: to use another image, add a new worker pool with it and remove the old one."},
-			"sku_name":   schema.StringAttribute{Required: true, MarkdownDescription: "Compute SKU for the nodes (a bare-metal or VM profile name), one of the profile's SKUs. The GPU model and the GPU count per node come from the SKU (for a VM SKU from the preset whose name is the `sku_name`); a pool cannot choose them."},
-			"sku_type":   schema.StringAttribute{Optional: true, MarkdownDescription: "`BMAAS` (bare metal) or `VMAAS` (virtual machines). The platform stamps it from the SKU."},
+			"os_image":   schema.StringAttribute{Required: true, MarkdownDescription: "Operating system image, one of the profile's images. The platform cannot change it on a group that exists, so changing it replaces the whole cluster (the control plane and every pool)."},
+			"sku_name":   schema.StringAttribute{Required: true, MarkdownDescription: "Compute SKU for the nodes (a bare-metal or VM profile name), one of the profile's SKUs. The GPU model and the GPU count per node come from the SKU (for a VM SKU from the preset whose name is the `sku_name`); a pool cannot choose them. Changing it replaces the whole cluster."},
+			"sku_type":   schema.StringAttribute{Optional: true, MarkdownDescription: "`BMAAS` (bare metal) or `VMAAS` (virtual machines). The platform stamps it from the SKU. Changing it replaces the whole cluster."},
 			"network": schema.SingleNestedAttribute{
 				Required: true,
 				MarkdownDescription: "VPC, subnet and security group of the nodes. `vpc` and `subnet` are required for every group. " +
-					"The network is fixed once the pool exists: to use another one, add a new pool and remove the old one.",
+					"Changing `vpc` or `subnet` replaces the whole cluster (the nodes are already placed); the `security_group` cannot change once the pool exists.",
 				Attributes: map[string]schema.Attribute{
 					"vpc":            schema.StringAttribute{Required: true, MarkdownDescription: "Name of the VPC."},
 					"subnet":         schema.StringAttribute{Required: true, MarkdownDescription: "Subnet in that VPC."},
@@ -82,7 +82,7 @@ func (r *mksClusterResource) Schema(_ context.Context, _ resource.SchemaRequest,
 			"boot_disk_size_gb": schema.Int64Attribute{
 				Optional: true,
 				MarkdownDescription: "Boot disk of each node in GB, for pools of virtual machines only (bare-metal pools refuse it). It must lie inside the range of the compute SKU. " +
-					"Fixed once the pool exists.",
+					"Changing it replaces the whole cluster.",
 			},
 			"assign_public_ip": schema.BoolAttribute{
 				Optional:            true,
@@ -136,7 +136,7 @@ func (r *mksClusterResource) Schema(_ context.Context, _ resource.SchemaRequest,
 				PlanModifiers: []planmodifier.String{stringplanmodifier.RequiresReplace()},
 			}
 			attrs["node_count"] = schema.Int64Attribute{Required: true, MarkdownDescription: "Number of control-plane nodes: `1`, or `3` for high availability. You can raise it later (for example from 1 to 3); the platform cannot remove control-plane nodes, so lowering it fails the plan."}
-			attrs["name"] = schema.StringAttribute{Optional: true, Computed: true, Default: stringdefault.StaticString("control-plane"), MarkdownDescription: "Name of the control-plane group. It cannot change once the cluster exists."}
+			attrs["name"] = schema.StringAttribute{Optional: true, Computed: true, Default: stringdefault.StaticString("control-plane"), MarkdownDescription: "Name of the control-plane group. Changing it replaces the cluster."}
 			attrs["scaling_mode"] = schema.StringAttribute{Optional: true, Computed: true, Default: stringdefault.StaticString("manual"), MarkdownDescription: "Scaling mode; the control plane is always `manual`."}
 			attrs["compute_type"] = schema.StringAttribute{Computed: true, PlanModifiers: useState, MarkdownDescription: "`CPU`, `GPU` or `CUSTOM` (a bare-metal SKU without a catalog GPU), derived by the platform from the SKU."}
 		} else {
@@ -194,7 +194,8 @@ func (r *mksClusterResource) Schema(_ context.Context, _ resource.SchemaRequest,
 					},
 					"location": schema.StringAttribute{
 						Required:            true,
-						MarkdownDescription: "Datacenter the cluster and all its nodes are placed in, one of the profile's datacenters.",
+						MarkdownDescription: "Datacenter the cluster and all its nodes are placed in, one of the profile's datacenters. Changing it replaces the cluster.",
+						PlanModifiers:       []planmodifier.String{stringplanmodifier.RequiresReplace()},
 					},
 					"blueprint": schema.SingleNestedAttribute{
 						Optional:      true,
@@ -211,10 +212,10 @@ func (r *mksClusterResource) Schema(_ context.Context, _ resource.SchemaRequest,
 						Computed:      true,
 						PlanModifiers: []planmodifier.Object{objectplanmodifier.UseStateForUnknown()},
 						Attributes: map[string]schema.Attribute{
-							"pod_subnet":     schema.StringAttribute{Optional: true, Computed: true, PlanModifiers: useState, MarkdownDescription: "Pod CIDR, for example `10.244.0.0/16`."},
-							"service_subnet": schema.StringAttribute{Optional: true, Computed: true, PlanModifiers: useState, MarkdownDescription: "Service CIDR, for example `10.96.0.0/12`."},
-							"cni_name":       schema.StringAttribute{Optional: true, Computed: true, PlanModifiers: useState, MarkdownDescription: "CNI plug-in, for example `Calico`. It cannot change once the cluster exists."},
-							"cni_version":    schema.StringAttribute{Optional: true, Computed: true, PlanModifiers: useState, MarkdownDescription: "Version of the CNI plug-in. It cannot change once the cluster exists."},
+							"pod_subnet":     schema.StringAttribute{Optional: true, Computed: true, PlanModifiers: useState, MarkdownDescription: "Pod CIDR, for example `10.244.0.0/16`. Changing it replaces the cluster."},
+							"service_subnet": schema.StringAttribute{Optional: true, Computed: true, PlanModifiers: useState, MarkdownDescription: "Service CIDR, for example `10.96.0.0/12`. Changing it replaces the cluster."},
+							"cni_name":       schema.StringAttribute{Optional: true, Computed: true, PlanModifiers: useState, MarkdownDescription: "CNI plug-in, for example `Calico`. Changing it replaces the cluster."},
+							"cni_version":    schema.StringAttribute{Optional: true, Computed: true, PlanModifiers: useState, MarkdownDescription: "Version of the CNI plug-in. Changing it replaces the cluster."},
 						},
 						MarkdownDescription: "Pod and service CIDRs and the CNI. Defaults come from the profile. The VPC and subnet are not set here: each pool, and the control plane, takes its own `network`.",
 					},

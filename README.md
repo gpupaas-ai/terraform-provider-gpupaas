@@ -69,11 +69,10 @@ The control plane and every worker pool take, besides the SKU, image and size:
 
 Worker pools also take `labels`, `annotations`, `taints` and `scaling_mode = "automatic"` with `min_nodes` and `max_nodes`
 (`node_count` is then the size the pool starts with; the autoscaler moves it inside the bounds and Terraform does not set it back).
-A group's `os_image` cannot change once it exists: the plan refuses it. To use another image, add a new pool with it and remove the old one.
+A mandatory field the platform fixes when the cluster is created replaces the cluster when you change it: `profile_name`, `location`, `ssh_key`, and the control plane's and every pool's `os_image`, `sku_name`, `sku_type`, `boot_disk_size_gb`, `network.vpc` and `network.subnet`, the control plane's `name`, and `networking.pod_subnet`, `service_subnet`, `cni_name` and `cni_version`. A change to one pool's field replaces the whole cluster, so check the plan. To change a pool without that, add a new pool and remove the old one.
 
 The control plane has 1 node, or 3 for high availability. It can grow from 1 to 3 in place, but never shrink: the platform cannot
-remove control-plane nodes, so the plan refuses a lower `node_count`. The control plane's `name` and `dedicated`, and the cluster's
-`networking.cni_name` and `cni_version`, are fixed once the cluster exists; the plan refuses a change to them.
+remove control-plane nodes, so the plan refuses a lower `node_count`. `dedicated` and a pool's `security_group` are optional and cannot change once the cluster exists: the plan refuses a change to them.
 
 The cluster's `tags` are edited in place through the platform's metadata route, without redeploying the cluster; a controller that
 predates the route gets a full update instead. Tags set outside Terraform (in the console) and the labels the platform puts on the

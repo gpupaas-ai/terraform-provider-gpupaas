@@ -9,6 +9,7 @@ import (
 	apiv1 "github.com/gpupaas-ai/gpupaas-go/apis/v1alpha1"
 	"github.com/gpupaas-ai/gpupaas-go/mock/clusterapi"
 	"github.com/hashicorp/terraform-plugin-testing/helper/resource"
+	"github.com/hashicorp/terraform-plugin-testing/plancheck"
 	"github.com/hashicorp/terraform-plugin-testing/terraform"
 )
 
@@ -44,26 +45,27 @@ func TestAccMKSCluster_theControlPlaneHasOneOrThreeNodesAndCanGrowButNotShrink(t
 	})
 }
 
-// What the platform fixes when the cluster is created is refused at plan time (RC-58382, RC-58384, RC-58385):
-// the control plane's name and dedicated, the CNI and the OS image.
-func TestAccMKSCluster_whatTheClusterFixesAtCreateIsRefusedAtPlan(t *testing.T) {
+// A mandatory field the platform fixes when the cluster is created replaces the cluster (the control plane's name
+// and network here; the image, SKU, boot disk, pools and CNI are covered by the unit tests, because the mock profile
+// allows one value of each). An optional one, dedicated, fails the plan instead (RC-58382).
+func TestAccMKSCluster_whatTheClusterFixesAtCreate(t *testing.T) {
 	srv := newPoolsMock(t, clusterapi.Options{})
 	base := poolsConfig(srv.URL, "1.35", cpNetwork, pool("a", 1))
 	withCP := func(edit string) string {
 		return strings.Replace(base, "node_count = 1", "node_count = 1\n      "+edit, 1)
 	}
+	replaced := resource.ConfigPlanChecks{PreApply: []plancheck.PlanCheck{plancheck.ExpectResourceAction(mksAddr, plancheck.ResourceActionDestroyBeforeCreate)}}
 	resource.Test(t, resource.TestCase{
 		ProtoV6ProviderFactories: protoFactories(),
 		CheckDestroy:             checkMKSGone(srv),
 		Steps: []resource.TestStep{
 			{Config: base},
-			{Config: withCP(`name = "cp-renamed"`), PlanOnly: true, ExpectError: errRe("can't be renamed")},
 			{Config: withCP(`dedicated = true`), PlanOnly: true, ExpectError: errRe("dedicated can't be changed")},
 			{Config: withCP(`dedicated = false`), PlanOnly: true, ExpectNonEmptyPlan: true}, // unset to false is a plain update, not an error
-			{Config: strings.Replace(base, `os_image   = "ubuntu-26"`, `os_image   = "ubuntu-24"`, 1), PlanOnly: true, ExpectError: errRe("OS image can't be changed")},
-			{Config: poolsConfigWith(srv.URL, "1.35", cpNetwork, pool("a", 1), `    networking = { cni_name = "Cilium" }`, ""), PlanOnly: true, ExpectError: errRe("The CNI can't be changed")},
-			{Config: poolsConfigWith(srv.URL, "1.35", cpNetwork, pool("a", 1), `    networking = { cni_version = "9.9.9" }`, ""), PlanOnly: true, ExpectError: errRe("The CNI can't be changed")},
-			{Config: base, PlanOnly: true},
+			{Config: withCP(`name = "cp-renamed"`), PlanOnly: true, ExpectNonEmptyPlan: true},
+			{Config: withCP(`name = "cp-renamed"`), ConfigPlanChecks: replaced, Check: resource.TestCheckResourceAttr(mksAddr, "spec.control_plane.name", "cp-renamed")},
+			{Config: strings.Replace(withCP(`name = "cp-renamed"`), `subnet = "sub-0"`, `subnet = "sub-9"`, 1), ConfigPlanChecks: replaced},
+			{Config: strings.Replace(withCP(`name = "cp-renamed"`), `subnet = "sub-0"`, `subnet = "sub-9"`, 1), PlanOnly: true},
 		},
 	})
 }

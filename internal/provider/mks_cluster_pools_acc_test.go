@@ -175,15 +175,16 @@ func TestAccMKSCluster_perPoolSettings(t *testing.T) {
 				}),
 			},
 			{
-				// A pool's network is fixed: the plan says so before anything is sent.
-				Config:      poolsConfig(srv.URL, "1.35", cpNetwork, strings.Replace(gpuPool(gpuPoolSettings), `subnet = "sub-1"`, `subnet = "sub-2"`, 1)),
-				PlanOnly:    true,
-				ExpectError: errRe("network of worker pool"),
+				// A pool's network is fixed at create: a different subnet plans a replacement of the cluster, and nothing is sent.
+				Config:             poolsConfig(srv.URL, "1.35", cpNetwork, strings.Replace(gpuPool(gpuPoolSettings), `subnet = "sub-1"`, `subnet = "sub-2"`, 1)),
+				PlanOnly:           true,
+				ExpectNonEmptyPlan: true,
 			},
 			{
-				Config:      poolsConfig(srv.URL, "1.35", cpNetwork, strings.Replace(gpuPool(gpuPoolSettings), "boot_disk_size_gb = 60", "boot_disk_size_gb = 80", 1)),
-				PlanOnly:    true,
-				ExpectError: errRe("boot disk size of worker pool"),
+				// The same for the boot disk.
+				Config:             poolsConfig(srv.URL, "1.35", cpNetwork, strings.Replace(gpuPool(gpuPoolSettings), "boot_disk_size_gb = 60", "boot_disk_size_gb = 80", 1)),
+				PlanOnly:           true,
+				ExpectNonEmptyPlan: true,
 			},
 			{
 				// An import takes the pool settings from the platform; it reads them as the platform reports them.

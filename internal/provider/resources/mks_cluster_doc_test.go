@@ -260,39 +260,76 @@ func TestShapeProblemsOfAnExistingClusterOnlyWarn(t *testing.T) {
 	}
 }
 
-func TestChangingTheOSImageIsRefused(t *testing.T) {
-	state, plan := plannedModel(), plannedModel()
-	state.Spec.ControlPlane.OSImage, plan.Spec.ControlPlane.OSImage = str("ubuntu-24"), str("ubuntu-24")
-	state.Spec.WorkerPools[0].OSImage, plan.Spec.WorkerPools[0].OSImage = str("ubuntu-24"), str("ubuntu-26")
-	var d diag.Diagnostics
-	validateMKSImageFixed(plan, state, &d)
-	got := diagText(d, true)
-	if !strings.Contains(got, `worker pool "a"`) || !strings.Contains(got, "ubuntu-24") || !strings.Contains(got, "ubuntu-26") || strings.Contains(got, "control plane") {
-		t.Errorf("errors: %q", got)
+func TestFixedMandatoryFieldsReplaceTheCluster(t *testing.T) {
+	state := plannedModel()
+	state.Spec.ControlPlane.OSImage, state.Spec.ControlPlane.SKUName, state.Spec.ControlPlane.SKUType = str("ubuntu-24"), str("sku-a"), str("BMAAS")
+	state.Spec.ControlPlane.Name = str("control-plane")
+	state.Spec.ControlPlane.Network = netModel("v", "c0", "")
+	state.Spec.WorkerPools[0].OSImage, state.Spec.WorkerPools[0].SKUName = str("ubuntu-24"), str("sku-a")
+	state.Spec.WorkerPools[0].Network = netModel("v", "p0", "")
+	state.Spec.Networking = &mksNetworkingModel{PodSubnet: str("10.244.0.0/16"), ServiceSubnet: str("10.96.0.0/12"), CNIName: str("Calico"), CNIVersion: str("3.32.2")}
+	// the plan is the state, copied so that an edit does not reach it
+	fresh := func() mksResourceModel {
+		p := state
+		cp := *state.Spec.ControlPlane
+		p.Spec.ControlPlane = &cp
+		p.Spec.WorkerPools = append([]mksWorkerPoolModel(nil), state.Spec.WorkerPools...)
+		nw := *state.Spec.Networking
+		p.Spec.Networking = &nw
+		return p
 	}
-	// The control plane is refused the same way.
-	plan.Spec.WorkerPools[0].OSImage = str("ubuntu-24")
-	plan.Spec.ControlPlane.OSImage = str("ubuntu-26")
-	d = nil
-	validateMKSImageFixed(plan, state, &d)
-	if got := diagText(d, true); !strings.Contains(got, "the control plane") {
-		t.Errorf("control plane: %q", got)
+	cp, wp0 := "spec.control_plane.", "spec.worker_pools[0]."
+	for _, c := range []struct {
+		name string
+		edit func(p *mksResourceModel)
+		want string
+	}{
+		{"cp os_image", func(p *mksResourceModel) { p.Spec.ControlPlane.OSImage = str("ubuntu-26") }, cp + "os_image"},
+		{"cp sku_name", func(p *mksResourceModel) { p.Spec.ControlPlane.SKUName = str("sku-b") }, cp + "sku_name"},
+		{"cp sku_type", func(p *mksResourceModel) { p.Spec.ControlPlane.SKUType = str("VMAAS") }, cp + "sku_type"},
+		{"cp name", func(p *mksResourceModel) { p.Spec.ControlPlane.Name = str("cp-2") }, cp + "name"},
+		{"cp boot disk", func(p *mksResourceModel) {
+			state.Spec.ControlPlane.BootDiskSizeGB = types.Int64Value(50)
+			p.Spec.ControlPlane.BootDiskSizeGB = types.Int64Value(60)
+		}, cp + "boot_disk_size_gb"},
+		{"cp vpc", func(p *mksResourceModel) { p.Spec.ControlPlane.Network = netModel("v2", "c0", "") }, cp + "network.vpc"},
+		{"cp subnet", func(p *mksResourceModel) { p.Spec.ControlPlane.Network = netModel("v", "c9", "") }, cp + "network.subnet"},
+		{"pool os_image", func(p *mksResourceModel) { p.Spec.WorkerPools[0].OSImage = str("ubuntu-26") }, wp0 + "os_image"},
+		{"pool sku_name", func(p *mksResourceModel) { p.Spec.WorkerPools[0].SKUName = str("sku-b") }, wp0 + "sku_name"},
+		{"pool subnet", func(p *mksResourceModel) { p.Spec.WorkerPools[0].Network = netModel("v", "p9", "") }, wp0 + "network.subnet"},
+		{"cni_name", func(p *mksResourceModel) { p.Spec.Networking.CNIName = str("Cilium") }, "spec.networking.cni_name"},
+		{"cni_version", func(p *mksResourceModel) { p.Spec.Networking.CNIVersion = str("3.33.0") }, "spec.networking.cni_version"},
+		{"pod_subnet", func(p *mksResourceModel) { p.Spec.Networking.PodSubnet = str("10.1.0.0/16") }, "spec.networking.pod_subnet"},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			plan := fresh()
+			c.edit(&plan)
+			var got []string
+			for _, p := range mksReplacements(plan, state) {
+				got = append(got, p.String())
+			}
+			if len(got) != 1 || got[0] != c.want {
+				t.Errorf("replaces %v, want [%s]", got, c.want)
+			}
+		})
 	}
-	// A pool that is new, or that leaves the image out, is not judged.
-	plan.Spec.ControlPlane.OSImage = str("ubuntu-24")
-	plan.Spec.WorkerPools[0].OSImage = types.StringNull()
-	plan.Spec.WorkerPools = append(plan.Spec.WorkerPools, mksWorkerPoolModel{Name: str("new"), OSImage: str("ubuntu-26")})
-	d = nil
-	validateMKSImageFixed(plan, state, &d)
-	if len(d) != 0 {
-		t.Errorf("unexpected diagnostics: %q", diagText(d, true))
+	// No change, a value left out or known only after apply, and a pool that is new, replace nothing.
+	plan := fresh()
+	if got := mksReplacements(plan, state); len(got) != 0 {
+		t.Errorf("no change: %v", got)
+	}
+	plan.Spec.ControlPlane.OSImage, plan.Spec.ControlPlane.SKUType = types.StringNull(), types.StringUnknown()
+	plan.Spec.Networking.CNIName, plan.Spec.Networking.CNIVersion = types.StringUnknown(), types.StringNull()
+	plan.Spec.WorkerPools[0].Name = str("new")
+	plan.Spec.WorkerPools[0].OSImage = str("ubuntu-26")
+	if got := mksReplacements(plan, state); len(got) != 0 {
+		t.Errorf("left out, unknown or new: %v", got)
 	}
 }
 
-func TestTheControlPlaneNameAndDedicatedCannotChange(t *testing.T) {
+func TestDedicatedAndTheSecurityGroupStayPlanErrors(t *testing.T) {
 	run := func(edit func(was, now *mksControlPlaneModel)) string {
 		state, plan := plannedModel(), plannedModel()
-		state.Spec.ControlPlane.Name, plan.Spec.ControlPlane.Name = str("control-plane"), str("control-plane")
 		edit(state.Spec.ControlPlane, plan.Spec.ControlPlane)
 		var d diag.Diagnostics
 		validateMKSFixedAfterCreate(plan, state, &d)
@@ -300,9 +337,6 @@ func TestTheControlPlaneNameAndDedicatedCannotChange(t *testing.T) {
 	}
 	if got := run(func(was, now *mksControlPlaneModel) {}); got != "" {
 		t.Errorf("no change: %q", got)
-	}
-	if got := run(func(was, now *mksControlPlaneModel) { now.Name = str("cp-2") }); !strings.Contains(got, "can't be renamed") || !strings.Contains(got, `"control-plane"`) {
-		t.Errorf("rename: %q", got)
 	}
 	if got := run(func(was, now *mksControlPlaneModel) { now.Dedicated = types.BoolValue(true) }); !strings.Contains(got, "dedicated can't be changed") {
 		t.Errorf("dedicated on: %q", got)
@@ -320,36 +354,13 @@ func TestTheControlPlaneNameAndDedicatedCannotChange(t *testing.T) {
 	}); got != "" {
 		t.Errorf("unset to false: %q", got)
 	}
-	if got := run(func(was, now *mksControlPlaneModel) {
-		now.Dedicated, now.Name = types.BoolUnknown(), types.StringUnknown()
-	}); got != "" {
+	if got := run(func(was, now *mksControlPlaneModel) { now.Dedicated = types.BoolUnknown() }); got != "" {
 		t.Errorf("unknown: %q", got)
 	}
-}
-
-func TestTheCNICannotChange(t *testing.T) {
-	net := func(name, version string) *mksNetworkingModel {
-		return &mksNetworkingModel{PodSubnet: types.StringNull(), ServiceSubnet: types.StringNull(), CNIName: str(name), CNIVersion: str(version)}
-	}
-	run := func(was, now *mksNetworkingModel) string {
-		state, plan := plannedModel(), plannedModel()
-		state.Spec.Networking, plan.Spec.Networking = was, now
-		var d diag.Diagnostics
-		validateMKSNetworkingFixed(plan, state, &d)
-		return diagText(d, true)
-	}
-	if got := run(net("Calico", "3.32.2"), net("Calico", "3.32.2")); got != "" {
-		t.Errorf("no change: %q", got)
-	}
-	if got := run(net("Calico", "3.32.2"), net("Calico", "3.33.0")); !strings.Contains(got, "cni_version") || !strings.Contains(got, "can't be changed") {
-		t.Errorf("version: %q", got)
-	}
-	if got := run(net("Calico", "3.32.2"), net("Cilium", "3.32.2")); !strings.Contains(got, "cni_name") {
-		t.Errorf("name: %q", got)
-	}
-	// A CNI the plan leaves to the platform is not a change.
-	if got := run(net("Calico", "3.32.2"), &mksNetworkingModel{CNIName: types.StringUnknown(), CNIVersion: types.StringNull()}); got != "" {
-		t.Errorf("left to the platform: %q", got)
+	if got := run(func(was, now *mksControlPlaneModel) {
+		was.Network, now.Network = netModel("v", "c0", "sg-1"), netModel("v", "c0", "sg-2")
+	}); !strings.Contains(got, "security group can't be changed") {
+		t.Errorf("security group: %q", got)
 	}
 }
 
@@ -629,12 +640,12 @@ func TestModifyPlanRunsTheChecksOfTheReference(t *testing.T) {
 	state.Spec.ControlPlane.OSImage = str("ubuntu-24")
 	state.Spec.WorkerPools[0].NodeCount = types.Int64Value(3)
 
-	// An image change is refused at plan time.
+	// An image change replaces the cluster: it is no error.
 	plan := state
 	cp := *state.Spec.ControlPlane
 	cp.OSImage = str("ubuntu-26")
 	plan.Spec.ControlPlane = &cp
-	if d := modifyPlan(t, plan, &state); !strings.Contains(diagText(d, true), "OS image can't be changed") {
+	if d := modifyPlan(t, plan, &state); d.HasError() {
 		t.Errorf("image change: errors %q", diagText(d, true))
 	}
 

@@ -27,7 +27,7 @@ resource "gpupaas_kubernetes_cluster" "demo" {
       os_image   = "ubuntu-26"    # one of the profile's images
       ssh_key    = "cluster-key"  # the name of an SSH key resource; installed on every node of the cluster
 
-      # The network is fixed once the group exists. security_group is optional.
+      # Changing vpc or subnet replaces the cluster. security_group is optional and cannot change.
       network = { vpc = "vpc-a", subnet = "subnet-control", security_group = "control" }
 
       # Optional. Labels, annotations and taints of the control-plane nodes, as on a worker pool.
