@@ -178,6 +178,66 @@ func keepPublicIPWhenUnchanged(ctx context.Context, req resource.ModifyPlanReque
 	resp.Diagnostics.Append(resp.Plan.SetAttribute(ctx, p, priorIP)...)
 }
 
+// settledStatus are the status attributes of a machine or cluster that sits at "running": its phase, the raw status
+// and the power state. An edit that starts no power action and no redeploy leaves a running resource running, because
+// the apply waits until the platform reports it settled again.
+var settledStatus = []string{"phase", "status", "power_state"}
+
+// keepStatusWhenSettled plans the status attributes in names at their state value when the resource is running and
+// the edit cannot change that: no replace, no change of desired_action (a power action) and no new redeploy_trigger.
+// Without it every day-2 edit plans the phase, status and power state as "(known after apply)". A resource that is
+// not running (failed, updating, stopped) keeps them unknown, because the apply may move it. Call it after
+// keepStableOnUpdate, which rebuilds status. The apply side is keepPlannedStatusWhenSettled.
+func keepStatusWhenSettled(ctx context.Context, req resource.ModifyPlanRequest, resp *resource.ModifyPlanResponse, names ...string) {
+	if req.State.Raw.IsNull() || req.Plan.Raw.IsNull() || len(resp.RequiresReplace) > 0 {
+		return
+	}
+	var phase types.String
+	if req.State.GetAttribute(ctx, path.Root("status").AtName("phase"), &phase).HasError() || phase.IsNull() || phase.IsUnknown() || phase.ValueString() != "running" {
+		return
+	}
+	// same reports whether a root attribute is planned at its state value; an attribute the resource lacks counts as the same.
+	same := func(name string) bool {
+		var planned, prior types.String
+		if resp.Plan.GetAttribute(ctx, path.Root(name), &planned).HasError() || req.State.GetAttribute(ctx, path.Root(name), &prior).HasError() {
+			return true
+		}
+		return !planned.IsUnknown() && planned.Equal(prior)
+	}
+	if !same("desired_action") || !same("redeploy_trigger") {
+		return
+	}
+	var status types.Object
+	if resp.Plan.GetAttribute(ctx, path.Root("status"), &status).HasError() || status.IsUnknown() || status.IsNull() {
+		return
+	}
+	for _, name := range names {
+		p := path.Root("status").AtName(name)
+		var planned, prior attr.Value
+		if resp.Plan.GetAttribute(ctx, p, &planned).HasError() || planned == nil || !planned.IsUnknown() {
+			continue
+		}
+		if req.State.GetAttribute(ctx, p, &prior).HasError() || prior == nil || prior.IsNull() || prior.IsUnknown() {
+			continue
+		}
+		if s, ok := prior.(types.String); ok && s.ValueString() == "" {
+			continue
+		}
+		resp.Diagnostics.Append(resp.Plan.SetAttribute(ctx, p, prior)...)
+	}
+}
+
+// keepPlannedStatusWhenSettled is the apply side of keepStatusWhenSettled: call it at the end of Update. A status
+// attribute the plan holds at a known value is stored as planned, so the apply cannot return a value the plan did
+// not promise. After an error the state keeps what the platform reported, so a failed run does not read as running;
+// the next refresh shows what the platform holds in either case.
+func keepPlannedStatusWhenSettled(ctx context.Context, plan tfsdk.Plan, state *tfsdk.State, failed bool, names ...string) diag.Diagnostics {
+	if failed {
+		return nil
+	}
+	return keepPlannedStatus(ctx, plan, state, names...)
+}
+
 // keepPlannedStatus is the apply side of the status attributes keepStableOnUpdate and friends pin. Call it at the
 // end of Update: a status attribute the plan holds at a known value is stored as planned, even when the platform
 // has meanwhile reported another one, so the apply cannot return a value the plan did not promise (Terraform would

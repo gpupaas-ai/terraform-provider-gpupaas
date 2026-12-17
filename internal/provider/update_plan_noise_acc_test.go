@@ -100,7 +100,7 @@ func TestAccUpdatePlanNoise_workspace(t *testing.T) {
 
 func TestAccUpdatePlanNoise_bareMetal(t *testing.T) {
 	srv, _ := newBMMock(t, bmapi.Options{})
-	stable := []string{".status.host_name", ".status.private_ip", ".status.user_name"}
+	stable := []string{".status.host_name", ".status.private_ip", ".status.user_name", ".status.phase", ".status.status", ".status.power_state"}
 	resource.Test(t, resource.TestCase{
 		ProtoV6ProviderFactories: protoFactories(),
 		Steps: []resource.TestStep{
@@ -114,6 +114,12 @@ func TestAccUpdatePlanNoise_bareMetal(t *testing.T) {
 				// Enabling the public address changes it: it stays unknown, the rest does not.
 				Config:           bmConfig(srv.URL, `    security_group = "sg1"`+"\n"+`    assign_public_ip = true`, ""),
 				ConfigPlanChecks: planChecks(unknownOnUpdate{bmAddr, ".status.public_ip"}, knownOnUpdate{bmAddr, stable}),
+			},
+			{
+				// A power action does change them: the machine will not be running when it is done.
+				Config: bmConfig(srv.URL, `    security_group = "sg1"`+"\n"+`    assign_public_ip = true`, `  desired_action = "stop"`),
+				ConfigPlanChecks: planChecks(unknownOnUpdate{bmAddr, ".status.phase"}, unknownOnUpdate{bmAddr, ".status.power_state"},
+					knownOnUpdate{bmAddr, []string{".status.host_name", ".status.private_ip"}}),
 			},
 		},
 	})
@@ -129,7 +135,7 @@ func TestAccUpdatePlanNoise_virtualMachine(t *testing.T) {
 				Config: vmConfig(srv.URL, `    security_group = "sg1"`, ""),
 				ConfigPlanChecks: planChecks(knownOnUpdate{vmAddr, []string{
 					".status.instance_id", ".status.os_name", ".status.host_name", ".status.private_ip",
-					".status.server_host", ".status.user_name", ".status.public_ip",
+					".status.server_host", ".status.user_name", ".status.public_ip", ".status.phase", ".status.status", ".status.power_state",
 				}}),
 			},
 		},
@@ -148,7 +154,7 @@ func TestAccUpdatePlanNoise_clusterTagsOnly(t *testing.T) {
 				Config: poolsConfigWith(srv.URL, "1.35", cpNetwork, "", tagsSpec(`env = "prod"`), ""),
 				ConfigPlanChecks: planChecks(knownOnUpdate{mksAddr, []string{
 					".status.cluster_id", ".status.kubernetes_version", ".status.node_count", ".status.nodes",
-					".status.available_kubernetes_versions",
+					".status.available_kubernetes_versions", ".status.phase", ".status.status",
 				}}),
 			},
 			{

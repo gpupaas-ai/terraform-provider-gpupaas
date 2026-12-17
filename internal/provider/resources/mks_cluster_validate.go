@@ -48,6 +48,7 @@ func (r *mksClusterResource) ModifyPlan(ctx context.Context, req resource.Modify
 	}
 	keepStableOnUpdate(ctx, req, resp, clusterStableStatus...)
 	keepClusterStatusWhenNothingDeploys(ctx, req, resp)
+	keepStatusWhenSettled(ctx, req, resp, settledStatus...)
 	clearRemovedMetadata(ctx, req, resp)
 	keepPoolVersions(ctx, req, resp)
 	var plan mksResourceModel

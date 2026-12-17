@@ -423,6 +423,9 @@ func (r *bareMetalResource) Update(ctx context.Context, req resource.UpdateReque
 	defer func() {
 		resp.Diagnostics.Append(keepPlannedStatus(ctx, req.Plan, &resp.State, append(append([]string{}, bmStableStatus...), "public_ip")...)...)
 	}()
+	defer func() {
+		resp.Diagnostics.Append(keepPlannedStatusWhenSettled(ctx, req.Plan, &resp.State, resp.Diagnostics.HasError(), settledStatus...)...)
+	}()
 	if r.pd == nil {
 		return
 	}

@@ -589,6 +589,9 @@ func (r *mksClusterResource) Update(ctx context.Context, req resource.UpdateRequ
 	defer func() {
 		resp.Diagnostics.Append(keepPlannedStatus(ctx, req.Plan, &resp.State, append(append([]string{}, clusterStableStatus...), clusterUnchangedStatus...)...)...)
 	}()
+	defer func() {
+		resp.Diagnostics.Append(keepPlannedStatusWhenSettled(ctx, req.Plan, &resp.State, resp.Diagnostics.HasError(), settledStatus...)...)
+	}()
 	if r.pd == nil {
 		return
 	}

@@ -422,6 +422,9 @@ func (r *vmResource) Update(ctx context.Context, req resource.UpdateRequest, res
 	defer func() {
 		resp.Diagnostics.Append(keepPlannedStatus(ctx, req.Plan, &resp.State, append(append([]string{}, vmStableStatus...), "public_ip")...)...)
 	}()
+	defer func() {
+		resp.Diagnostics.Append(keepPlannedStatusWhenSettled(ctx, req.Plan, &resp.State, resp.Diagnostics.HasError(), settledStatus...)...)
+	}()
 	if r.pd == nil {
 		return
 	}

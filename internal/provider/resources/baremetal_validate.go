@@ -70,6 +70,7 @@ func (r *bareMetalResource) ModifyPlan(ctx context.Context, req resource.ModifyP
 	}
 	keepStableOnUpdate(ctx, req, resp, bmStableStatus...)
 	keepPublicIPWhenUnchanged(ctx, req, resp)
+	keepStatusWhenSettled(ctx, req, resp, settledStatus...)
 	clearRemovedMetadata(ctx, req, resp)
 	var plan bareMetalResourceModel
 	resp.Diagnostics.Append(decodePlan(ctx, req.Plan, &plan)...)
