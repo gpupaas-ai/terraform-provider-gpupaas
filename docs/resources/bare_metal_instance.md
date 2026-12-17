@@ -3,12 +3,12 @@
 page_title: "gpupaas_bare_metal_instance Resource - gpupaas"
 subcategory: ""
 description: |-
-  A first-class bare-metal machine (dev.envmgmt.io/v1 BareMetal), created from a bare-metal SKU (BmProfile). Creating the resource provisions a machine from the SKU's inventory and waits until it is running, which takes many minutes. Use the gpupaas_bare_metal_sku data source to see which images, datacenters and options a SKU allows; Terraform checks your values against it at plan time. Power actions (start, stop, power_cycle, power_reset) are driven by desired_action.
+  A first-class bare-metal machine (dev.envmgmt.io/v1 BareMetal), created from a bare-metal SKU (BmProfile). Creating the resource provisions a machine from the SKU's inventory and waits until it is running, which takes many minutes. Use the gpupaas_bare_metal_sku data source to see which images, datacenters and options a SKU allows; Terraform checks your values against it at plan time. Power actions (start, stop, power_cycle, power_reset) are driven by desired_action. A change that fails leaves the instance holding the requested spec. When the platform offers the deployed configuration, Terraform reads what is really deployed, so the next plan shows the change again and an apply retries it.
 ---
 
 # gpupaas_bare_metal_instance (Resource)
 
-A first-class bare-metal machine (`dev.envmgmt.io/v1` `BareMetal`), created from a bare-metal SKU (BmProfile). Creating the resource provisions a machine from the SKU's inventory and waits until it is running, which takes many minutes. Use the `gpupaas_bare_metal_sku` data source to see which images, datacenters and options a SKU allows; Terraform checks your values against it at plan time. Power actions (`start`, `stop`, `power_cycle`, `power_reset`) are driven by `desired_action`.
+A first-class bare-metal machine (`dev.envmgmt.io/v1` `BareMetal`), created from a bare-metal SKU (BmProfile). Creating the resource provisions a machine from the SKU's inventory and waits until it is running, which takes many minutes. Use the `gpupaas_bare_metal_sku` data source to see which images, datacenters and options a SKU allows; Terraform checks your values against it at plan time. Power actions (`start`, `stop`, `power_cycle`, `power_reset`) are driven by `desired_action`. A change that fails leaves the instance holding the requested spec. When the platform offers the deployed configuration, Terraform reads what is really deployed, so the next plan shows the change again and an apply retries it.
 
 ## Example Usage
 

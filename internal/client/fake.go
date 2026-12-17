@@ -637,6 +637,11 @@ func (m *fakeBareMetals) Get(_ context.Context, name string, _ gpupaas.GetOption
 	return nil, notFound("bare metal", name)
 }
 
+// DeployedConfig answers as a platform that does not send one: the plain read is all there is.
+func (m *fakeBareMetals) DeployedConfig(context.Context, string) (*apiv1.BareMetalDeployedConfig, error) {
+	return nil, nil
+}
+
 func (m *fakeBareMetals) List(_ context.Context, _ gpupaas.ListOptions) (*apiv1.BareMetalList, error) {
 	out := &apiv1.BareMetalList{TypeMeta: apiv1.TypeMeta{APIVersion: "dev.envmgmt.io/v1", Kind: "BareMetalList"}}
 	for _, x := range m.f.bareMetals {

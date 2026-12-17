@@ -97,7 +97,8 @@ func (r *bareMetalResource) Schema(_ context.Context, _ resource.SchemaRequest, 
 		MarkdownDescription: "A first-class bare-metal machine (`dev.envmgmt.io/v1` `BareMetal`), created from a bare-metal SKU (BmProfile). " +
 			"Creating the resource provisions a machine from the SKU's inventory and waits until it is running, which takes many minutes. " +
 			"Use the `gpupaas_bare_metal_sku` data source to see which images, datacenters and options a SKU allows; Terraform checks your values against it at plan time. " +
-			"Power actions (`start`, `stop`, `power_cycle`, `power_reset`) are driven by `desired_action`.",
+			"Power actions (`start`, `stop`, `power_cycle`, `power_reset`) are driven by `desired_action`. " +
+			"A change that fails leaves the instance holding the requested spec. When the platform offers the deployed configuration, Terraform reads what is really deployed, so the next plan shows the change again and an apply retries it.",
 		Attributes: map[string]schema.Attribute{
 			"id": schema.StringAttribute{
 				Computed:            true,
@@ -401,12 +402,18 @@ func (r *bareMetalResource) Read(ctx context.Context, req resource.ReadRequest, 
 	if resp.Diagnostics.HasError() {
 		return
 	}
-	srv, err := r.machines(state.Metadata.Project.ValueString(), state.Metadata.Workspace.ValueString()).Get(ctx, state.Metadata.Name.ValueString(), gpupaas.GetOptions{})
+	machines := r.machines(state.Metadata.Project.ValueString(), state.Metadata.Workspace.ValueString())
+	srv, err := machines.Get(ctx, state.Metadata.Name.ValueString(), gpupaas.GetOptions{})
 	if err != nil {
 		handleAPIError(&resp.Diagnostics, err, "Read bare metal", func() { resp.State.RemoveResource(ctx) })
 		return
 	}
+	// A failed day-2 change has already replaced the requested spec the plain read returns: read what is deployed.
+	srv, overlaid := asDeployedBareMetal(ctx, machines, srv)
 	model := bareMetalModelFromServer(ctx, state, srv, true, &resp.Diagnostics)
+	if overlaid {
+		showDeployedBareMetal(&model.Spec, srv.Spec)
+	}
 	resp.Diagnostics.Append(resp.State.Set(ctx, model)...)
 }
 
@@ -454,7 +461,10 @@ func (r *bareMetalResource) Update(ctx context.Context, req resource.UpdateReque
 	// previous trigger until the run has finished, so a failed redeploy shows again in the next plan.
 	redeploy := redeployRequested(plan.RedeployTrigger, state.RedeployTrigger)
 	interim.RedeployTrigger = state.RedeployTrigger
-	if redeploy || !sameBareMetalRequest(obj, current) {
+	// What counts is what is deployed: after a failed change the requested spec already holds it, so comparing with
+	// that would call the retry "no change".
+	deployed, _ := asDeployedBareMetal(ctx, machines, current)
+	if redeploy || !sameBareMetalRequest(obj, deployed) {
 		stored, err := machines.Update(ctx, obj, gpupaas.UpdateOptions{})
 		if err != nil {
 			handleAPIError(&resp.Diagnostics, err, "Update bare metal", nil)
@@ -469,6 +479,9 @@ func (r *bareMetalResource) Update(ctx context.Context, req resource.UpdateReque
 		if err != nil {
 			r.addBareMetalFailure(ctx, &resp.Diagnostics, "Bare metal update failed", project, workspace, name, err)
 			return
+		}
+		if done != nil {
+			waitBareMetalDeployed(ctx, machines, name, done)
 		}
 	}
 	// Only Terraform-side settings may have changed (timeouts, desired_action): nothing was sent,
